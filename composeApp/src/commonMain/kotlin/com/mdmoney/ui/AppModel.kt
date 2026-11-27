@@ -70,6 +70,12 @@ data class OneOffState(
     val reopenLedger: Boolean = false,
     /** The other accounts of the vault, which a transfer can go to. */
     val otherAccounts: List<String> = emptyList(),
+    /** The real today (`YYYYMMDD`), behind the "Today" / "Yesterday" chips. */
+    val today: String = date,
+    val year: Int = 0,
+    val accountTitle: String = "",
+    /** Category slugs the account uses most, for the category picker. */
+    val mostUsed: List<String> = emptyList(),
 )
 
 data class UiState(
@@ -443,6 +449,10 @@ class AppModel(
                 knownCategories = st.categories,
                 reopenLedger = reopenLedger,
                 otherAccounts = st.accounts.filter { it != st.selectedAccount },
+                today = LedgerEntry.dateOf(thisYear, thisMonth.number, currentDay()),
+                year = st.year,
+                accountTitle = st.accountTitle ?: st.selectedAccount.orEmpty(),
+                mostUsed = mostUsedCategories(st.expenses),
             ),
         )
     }

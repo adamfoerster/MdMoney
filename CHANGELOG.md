@@ -12,6 +12,11 @@ heading when you cut a release.
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-11-25
+
+### Changed
+- **A one-off expense has a new screen.** The amount comes first and large, the save button shows what you are saving, and the date is a tap: Today, Yesterday, or any day of the month from a calendar instead of typing `YYYYMMDD`. Your groups are chips (the first four, then "See all"), with a line naming the file the purchase goes into, and the category opens the same picker as the expense editor. Transfers are a switch at the bottom.
+
 ## [0.25.0] — 2026-11-20
 
 ### Changed

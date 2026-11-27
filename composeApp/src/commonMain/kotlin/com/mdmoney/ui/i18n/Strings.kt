@@ -97,6 +97,19 @@ interface Strings {
     val createAccount: String
     val accountNameHint: String
     val optional: String
+    val oneOffTitle: String
+    val today: String
+    val yesterday: String
+    val pickDate: String
+    fun seeAll(n: Int): String
+    val newGroupChip: String
+    val notePlaceholder: String
+    val goesToPrefix: String
+    val goesToSuffix: String
+    val isTransfer: String
+    val isTransferSub: String
+    /** Short weekday name, [i] 0 = Monday … 6 = Sunday. */
+    fun weekdayShort(i: Int): String
     val noSymbol: String
     val balanceInCredit: String
     val balanceOverdrawn: String
