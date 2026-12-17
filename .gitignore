@@ -12,3 +12,7 @@ captures/
 xcuserdata/
 *.xcworkspace/xcuserdata/
 iosApp/Pods/
+
+# MdSuite orchestrator
+.claude/work/
+/dist/
