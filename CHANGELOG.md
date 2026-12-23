@@ -12,6 +12,28 @@ heading when you cut a release.
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-23
+
+### Added
+
+- **Changing the vault folder now asks what to do with your files.** *Move files* carries accounts,
+  entries, account settings and categories to the new folder; nothing there is overwritten (a
+  clashing file stops the move before anything changes), and unrelated notes and attachments stay
+  where they are. *Use new folder only*, offered when that folder already holds MdMoney data, loads it
+  and leaves the old files untouched.
+- **Reload data from files**, a button in Settings, re-reads everything from the vault.
+
+### Fixed
+
+- Data from the previous vault no longer shows up mixed with the new one after changing folders.
+
+## [1.0.0] — 2026-12-23
+
+### Added
+
+- **MdMoney has its own icon** — the balance scale of the Família Md logos — on Android, iOS, Windows
+  and macOS. `scripts/make_icons.py` renders every platform's files from the one drawing.
+
 ### Changed
 
 - **The app is built with JDK 21.** Kotlin's `jvmTarget` and Android's `compileOptions` moved from 17

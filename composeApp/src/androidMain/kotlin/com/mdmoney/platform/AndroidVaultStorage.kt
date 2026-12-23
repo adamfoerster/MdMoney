@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.mdmoney.data.PickedFolder
 import com.mdmoney.data.VaultStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,24 +22,31 @@ interface TreePicker {
 class AndroidVaultStorage(
     private val context: Context,
     private val picker: TreePicker,
+    /** Set for a just-picked folder that is being inspected; otherwise the remembered one is used. */
+    candidate: Uri? = null,
 ) : VaultStorage {
 
     private val prefs = context.getSharedPreferences("mdmoney", Context.MODE_PRIVATE)
-    private var treeUri: Uri? = prefs.getString(KEY_TREE, null)?.let { Uri.parse(it) }
+    private var treeUri: Uri? = candidate ?: prefs.getString(KEY_TREE, null)?.let { Uri.parse(it) }
 
     override fun vaultLabel(): String? = treeUri?.let { Uri.decode(it.lastPathSegment) }
 
     override fun hasVault(): Boolean = treeUri != null && root() != null
 
-    override suspend fun pickVault(): Boolean {
-        val uri = picker.pick() ?: return false
-        context.contentResolver.takePersistableUriPermission(
-            uri,
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+    override suspend fun pickFolder(): PickedFolder? {
+        val uri = picker.pick() ?: return null
+        return PickedFolder(
+            storage = AndroidVaultStorage(context, picker, uri),
+            isCurrent = uri == treeUri,
+            adopt = {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                treeUri = uri
+                prefs.edit().putString(KEY_TREE, uri.toString()).apply()
+            },
         )
-        treeUri = uri
-        prefs.edit().putString(KEY_TREE, uri.toString()).apply()
-        return true
     }
 
     override suspend fun listAccounts(): List<String> = withContext(Dispatchers.IO) {
@@ -77,6 +85,14 @@ class AndroidVaultStorage(
         val file = dir.findFile(fileName) ?: dir.createFile("text/markdown", fileName)
         ?: error("Cannot create $fileName")
         context.contentResolver.openOutputStream(file.uri, "wt")!!.use { it.write(content.encodeToByteArray()) }
+    }
+
+    override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
+        check(accountDir(account)?.findFile(fileName)?.delete() == true) { "Cannot delete $account/$fileName" }
+    }
+
+    override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
+        check(root()?.findFile(fileName)?.delete() == true) { "Cannot delete $fileName" }
     }
 
     private fun root(): DocumentFile? = treeUri?.let { DocumentFile.fromTreeUri(context, it) }

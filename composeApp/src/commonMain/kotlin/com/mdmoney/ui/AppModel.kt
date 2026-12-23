@@ -4,6 +4,9 @@ import com.mdmoney.data.AccountMeta
 import com.mdmoney.data.AppSettings
 import com.mdmoney.data.CacheDb
 import com.mdmoney.data.DecimalSeparator
+import com.mdmoney.data.MoveResult
+import com.mdmoney.data.PickedFolder
+import com.mdmoney.data.hasVaultData
 import com.mdmoney.data.VaultRepository
 import com.mdmoney.data.VaultStorage
 import com.mdmoney.domain.Category
@@ -37,6 +40,21 @@ sealed interface Screen {
 
 /** Bottom-navigation destinations inside an open account. */
 enum class HomeTab { HOME, ANNUAL, REPORTS, SETTINGS }
+
+/** A newly picked folder waiting for the user to say what happens to the current vault's files. */
+data class VaultChange(
+    val folder: String,
+    /** True when the new folder already holds data in the app's format, so it can simply be loaded. */
+    val canLoad: Boolean,
+)
+
+/** Outcome of a vault change or reload, shown on the settings screen. */
+sealed interface VaultNotice {
+    data object Reloaded : VaultNotice
+    data object Failed : VaultNotice
+    data class Conflicts(val paths: List<String>) : VaultNotice
+    data class NotDeleted(val paths: List<String>) : VaultNotice
+}
 
 /** The starting point + context for the add/edit expense sheet. */
 data class EditorState(
@@ -93,6 +111,10 @@ data class UiState(
     val currency: Currency = Currency.NONE,
     /** The category being read on the Reports tab; null is the list of all of them. */
     val openCategory: String? = null,
+    val vaultChange: VaultChange? = null,
+    /** A vault change or reload is running. */
+    val vaultBusy: Boolean = false,
+    val vaultNotice: VaultNotice? = null,
 )
 
 /**
@@ -148,9 +170,9 @@ class AppModel(
 
     // --- Navigation ---
 
-    fun openSettings() = _state.update { it.copy(screen = Screen.Settings) }
+    fun openSettings() = _state.update { it.copy(screen = Screen.Settings, vaultNotice = null) }
 
-    fun selectTab(tab: HomeTab) = _state.update { it.copy(tab = tab) }
+    fun selectTab(tab: HomeTab) = _state.update { it.copy(tab = tab, vaultNotice = null) }
 
     fun switchAccount() = _state.update {
         it.copy(screen = Screen.Accounts, selectedAccount = null, editor = null, openCategory = null)
@@ -174,17 +196,111 @@ class AppModel(
 
     // --- Vault ---
 
+    /** The folder behind [UiState.vaultChange]. */
+    private var picked: PickedFolder? = null
+
     fun pickVault() = scope.launch {
-        if (storage.pickVault()) {
+        _state.update { it.copy(vaultNotice = null) }
+        val folder = runCatching { storage.pickFolder() }.getOrNull() ?: return@launch
+        if (folder.isCurrent) return@launch
+        picked = folder
+        // With nothing in the current vault there is nothing to ask about.
+        val hasData = storage.hasVault() && runCatching { storage.hasVaultData() }.getOrDefault(false)
+        if (!hasData) {
+            switchVault(move = false)
+            return@launch
+        }
+        val canLoad = runCatching { folder.storage.hasVaultData() }.getOrDefault(false)
+        val label = folder.storage.vaultLabel().orEmpty()
+        _state.update { it.copy(vaultChange = VaultChange(label, canLoad)) }
+    }
+
+    /** Takes the current vault's files along to the new folder. */
+    fun moveToNewVault() = scope.launch { switchVault(move = true) }
+
+    /** Leaves the current files where they are and shows only what the new folder holds. */
+    fun loadNewVault() = scope.launch { switchVault(move = false) }
+
+    fun cancelVaultChange() {
+        if (_state.value.vaultBusy) return
+        picked = null
+        _state.update { it.copy(vaultChange = null) }
+    }
+
+    private suspend fun switchVault(move: Boolean) {
+        val folder = picked ?: return
+        if (_state.value.vaultBusy) return
+        _state.update { it.copy(vaultBusy = true) }
+        val result = runCatching { repo.switchVault(folder, move) }.getOrNull()
+        picked = null
+        if (result !is MoveResult.Moved) {
+            val notice = if (result is MoveResult.Conflicts) VaultNotice.Conflicts(result.paths) else VaultNotice.Failed
+            _state.update { it.copy(vaultChange = null, vaultBusy = false, vaultNotice = notice) }
+            return
+        }
+        meta = null
+        _state.update {
+            it.copy(
+                hasVault = true,
+                vaultLabel = storage.vaultLabel(),
+                screen = Screen.Accounts,
+                tab = HomeTab.HOME,
+                accounts = emptyList(),
+                selectedAccount = null,
+                accountTitle = null,
+                year = thisYear,
+                availableYears = emptyList(),
+                expenses = emptyList(),
+                categories = emptyList(),
+                currency = Currency.NONE,
+                initialBalance = null,
+                balance = null,
+                editor = null,
+                oneOff = null,
+                ledger = null,
+                openCategory = null,
+                vaultChange = null,
+                vaultBusy = false,
+            )
+        }
+        refreshAccounts().join()
+        // Stay on Settings' behalf only when there is something to report.
+        if (result.notDeleted.isNotEmpty()) {
+            _state.update { it.copy(screen = Screen.Settings, vaultNotice = VaultNotice.NotDeleted(result.notDeleted)) }
+        }
+    }
+
+    /** Forgets everything read so far and loads it again from the files. */
+    fun reload() = scope.launch {
+        if (_state.value.vaultBusy) return@launch
+        _state.update { it.copy(vaultBusy = true, vaultNotice = null) }
+        val result = runCatching {
+            repo.forget()
+            val accounts = repo.accounts()
+            val account = _state.value.selectedAccount?.takeIf { it in accounts }
+            meta = account?.let { repo.accountMeta(it) }
             _state.update {
                 it.copy(
-                    hasVault = true,
-                    vaultLabel = storage.vaultLabel(),
-                    screen = Screen.Accounts,
+                    accounts = accounts,
+                    selectedAccount = account,
+                    screen = if (account == null && it.screen == Screen.AccountShell) Screen.Accounts else it.screen,
+                    currency = meta?.currency ?: Currency.NONE,
+                    accountTitle = account?.let { name -> meta?.title ?: name },
+                    expenses = emptyList(),
+                    categories = emptyList(),
+                    ledger = null,
+                    editor = null,
+                    oneOff = null,
+                    openCategory = null,
                 )
             }
-            refreshAccounts()
+            account?.let {
+                repo.syncAccount(it, thisYear)
+                refreshFromCache(it)
+            }
         }
+        val notice = if (result.isSuccess) VaultNotice.Reloaded else VaultNotice.Failed
+        _state.update { it.copy(vaultBusy = false, vaultNotice = notice) }
     }
 
     private fun refreshAccounts() = scope.launch {

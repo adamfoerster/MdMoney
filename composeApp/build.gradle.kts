@@ -180,6 +180,14 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "MdMoney"
             packageVersion = appVersion
+
+            macOS {
+                // Every icon is rendered by scripts/make_icons.py.
+                iconFile.set(project.file("icons/MdMoney.icns"))
+            }
+            windows {
+                iconFile.set(project.file("icons/MdMoney.ico"))
+            }
         }
     }
 }

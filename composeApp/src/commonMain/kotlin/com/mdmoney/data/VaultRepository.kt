@@ -37,6 +37,29 @@ class VaultRepository(
 
     suspend fun createAccount(name: String) = storage.createAccount(name.trim())
 
+    /** Drops everything remembered from disk, so the next reads come from the files alone. */
+    suspend fun forget() = fileLock.withLock { forgetUnlocked() }
+
+    private suspend fun forgetUnlocked() {
+        cache.clear()
+        links = VaultLinks.Empty
+        catalog = emptyList()
+    }
+
+    /**
+     * Makes [picked] the vault, first moving the app's files into it when [move] is set. On
+     * [MoveResult.Conflicts] (or if this throws) the current vault stays in use. Nothing of the old
+     * vault survives in memory, so the two can't show up mixed together.
+     */
+    suspend fun switchVault(picked: PickedFolder, move: Boolean): MoveResult = fileLock.withLock {
+        val result = if (move) moveVault(storage, picked.storage) else MoveResult.Moved()
+        if (result is MoveResult.Moved) {
+            picked.adopt()
+            forgetUnlocked()
+        }
+        result
+    }
+
     /**
      * Direct file read of every note in [account] (the slow path; used by [syncAccount] and tests).
      *

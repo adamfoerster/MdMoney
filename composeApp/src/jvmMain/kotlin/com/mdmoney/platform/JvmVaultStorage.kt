@@ -1,10 +1,12 @@
 package com.mdmoney.platform
 
+import com.mdmoney.data.PickedFolder
 import com.mdmoney.data.VaultStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Files
 import javax.swing.JFileChooser
 
 /** Desktop storage: a plain folder on disk, chosen via a Swing directory picker. */
@@ -20,20 +22,26 @@ class JvmVaultStorage(
 
     override fun hasVault(): Boolean = root != null
 
-    override suspend fun pickVault(): Boolean = withContext(Dispatchers.Swing) {
+    override suspend fun pickFolder(): PickedFolder? = withContext(Dispatchers.Swing) {
         val chooser = JFileChooser().apply {
             fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
             dialogTitle = "Selecione a pasta do vault"
             root?.let { currentDirectory = it }
         }
-        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-            val chosen = chooser.selectedFile
-            root = chosen
-            prefs.set(KEY_VAULT, chosen.absolutePath)
-            true
-        } else {
-            false
-        }
+        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) picked(chooser.selectedFile) else null
+    }
+
+    /** What picking [folder] yields; separate from the Swing dialog so tests can drive it. */
+    fun picked(folder: File): PickedFolder {
+        val current = root
+        return PickedFolder(
+            storage = JvmVaultStorage(prefs, folder),
+            isCurrent = current != null && current.exists() && Files.isSameFile(current.toPath(), folder.toPath()),
+            adopt = {
+                root = folder
+                prefs.set(KEY_VAULT, folder.absolutePath)
+            },
+        )
     }
 
     override suspend fun listAccounts(): List<String> = withContext(Dispatchers.IO) {
@@ -66,6 +74,14 @@ class JvmVaultStorage(
 
     override suspend fun writeRootFile(fileName: String, content: String) = withContext(Dispatchers.IO) {
         File(requireRoot(), fileName).writeText(content)
+    }
+
+    override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
+        Files.delete(File(File(requireRoot(), account), fileName).toPath())
+    }
+
+    override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
+        Files.delete(File(requireRoot(), fileName).toPath())
     }
 
     private fun requireRoot(): File = root ?: error("No vault selected")

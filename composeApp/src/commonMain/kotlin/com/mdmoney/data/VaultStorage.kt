@@ -13,8 +13,11 @@ interface VaultStorage {
 
     fun hasVault(): Boolean
 
-    /** Opens the platform folder picker; returns true if a vault was chosen and persisted. */
-    suspend fun pickVault(): Boolean
+    /**
+     * Opens the platform folder picker. Nothing changes until [PickedFolder.adopt] is called, so the
+     * folder can be inspected (and the old one moved into it) first. Null when cancelled.
+     */
+    suspend fun pickFolder(): PickedFolder?
 
     suspend fun listAccounts(): List<String>
 
@@ -31,4 +34,20 @@ interface VaultStorage {
     suspend fun readRootFile(fileName: String): String?
 
     suspend fun writeRootFile(fileName: String, content: String)
+
+    /** Deletes a note inside [account]; throws if it is still there afterwards. */
+    suspend fun delete(account: String, fileName: String)
+
+    /** Deletes a file at the vault root; throws if it is still there afterwards. */
+    suspend fun deleteRootFile(fileName: String)
 }
+
+/** A folder the user picked that is not (yet) the vault. */
+class PickedFolder(
+    /** Reads and writes inside the picked folder. */
+    val storage: VaultStorage,
+    /** True when it is the very folder already in use. */
+    val isCurrent: Boolean,
+    /** Makes it the vault of the storage that picked it, and remembers it across restarts. */
+    val adopt: () -> Unit,
+)

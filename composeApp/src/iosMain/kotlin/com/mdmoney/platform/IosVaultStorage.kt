@@ -1,5 +1,6 @@
 package com.mdmoney.platform
 
+import com.mdmoney.data.PickedFolder
 import com.mdmoney.data.VaultStorage
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -28,27 +29,33 @@ import kotlin.coroutines.resume
  * bookmark (base64 in NSUserDefaults) so access survives restarts; all IO uses [NSFileManager].
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-class IosVaultStorage : VaultStorage {
+class IosVaultStorage(
+    /** Set for a just-picked folder that is being inspected; otherwise the remembered one is used. */
+    candidate: NSURL? = null,
+) : VaultStorage {
 
     private val defaults = NSUserDefaults.standardUserDefaults
     private val fileManager = NSFileManager.defaultManager
-    private var rootUrl: NSURL? = resolveBookmark()
+    private var rootUrl: NSURL? = candidate ?: resolveBookmark()
     private var pickerDelegate: FolderPickerDelegate? = null
 
     override fun vaultLabel(): String? = rootUrl?.lastPathComponent
 
     override fun hasVault(): Boolean = rootUrl != null
 
-    override suspend fun pickVault(): Boolean {
-        val url = presentPicker() ?: return false
+    override suspend fun pickFolder(): PickedFolder? {
+        val url = presentPicker() ?: return null
         url.startAccessingSecurityScopedResource()
-        val bookmark = url.bookmarkDataWithOptions(0u, null, null, null)
-        if (bookmark != null) {
-            defaults.setObject(bookmark.base64EncodedStringWithOptions(0u), KEY_BOOKMARK)
-            rootUrl = url
-            return true
-        }
-        return false
+        return PickedFolder(
+            storage = IosVaultStorage(url),
+            isCurrent = url.path == rootUrl?.path,
+            adopt = {
+                val bookmark = url.bookmarkDataWithOptions(0u, null, null, null)
+                    ?: error("Cannot remember the folder")
+                defaults.setObject(bookmark.base64EncodedStringWithOptions(0u), KEY_BOOKMARK)
+                rootUrl = url
+            },
+        )
     }
 
     override suspend fun listAccounts(): List<String> =
@@ -92,7 +99,19 @@ class IosVaultStorage : VaultStorage {
         NSString_writeToURL(content, url)
     }
 
+    override suspend fun delete(account: String, fileName: String) {
+        remove(accountUrl(account)?.URLByAppendingPathComponent(fileName), "$account/$fileName")
+    }
+
+    override suspend fun deleteRootFile(fileName: String) {
+        remove(requireRoot().URLByAppendingPathComponent(fileName), fileName)
+    }
+
     // --- helpers ---
+
+    private fun remove(url: NSURL?, label: String) {
+        check(url != null && fileManager.removeItemAtURL(url, null)) { "Cannot delete $label" }
+    }
 
     private fun requireRoot(): NSURL = rootUrl ?: error("No vault selected")
 

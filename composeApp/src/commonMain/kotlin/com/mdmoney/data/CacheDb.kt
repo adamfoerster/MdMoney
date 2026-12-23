@@ -56,6 +56,9 @@ class CacheDb(private val path: String) {
         }
     }
 
+    /** Empties the cache; the next sync repopulates it from the vault. */
+    suspend fun clear() = withConn { it.execSQL("DELETE FROM expense") }
+
     /** Removes rows for [account] whose id is not in [keepIds] (notes deleted on disk). */
     suspend fun deleteMissing(account: String, keepIds: Set<String>) = withConn { c ->
         val ids = mutableListOf<String>()

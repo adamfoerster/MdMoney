@@ -25,6 +25,17 @@ interface Strings {
     val systemDefault: String
     val selectVault: String
     val changeVault: String
+    val reloadData: String
+    val dataReloaded: String
+    val vaultFailed: String
+    val changeVaultTitle: String
+    val moveFiles: String
+    val moveFilesHint: String
+    val loadNewFiles: String
+    val loadNewHint: String
+    val newFolderEmptyHint: String
+    val moveConflicts: String
+    val moveNotDeleted: String
     val vaultNotSelected: String
     val vaultNotSelectedHint: String
     val accounts: String

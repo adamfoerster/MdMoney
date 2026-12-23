@@ -119,6 +119,16 @@ The Home screen shows the account **balance = opening balance + income received 
 for the year (a checkbook: only settled months move the figure), and can set the opening balance in
 place.
 
+## Changing the vault folder
+
+Picking another folder in Settings asks what happens to the current files. **Move** carries the app's
+notes (account folders, their root metadata notes and `categories/`) into the new folder, never
+overwriting: a clashing file stops the move before anything changes, except a category the new folder
+already defines, which wins. Other folders and non-Markdown files stay put. **Use the new folder
+only** (offered when it already holds MdMoney data) leaves the old files untouched. Either way the
+cache is emptied, so two vaults never show up mixed. **Reload data from files** does the same
+re-read on demand.
+
 ## Navigation & performance
 
 Opening an account lands on a **bottom-tab shell**: **Home** (balance + this month's lines to check

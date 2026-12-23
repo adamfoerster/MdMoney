@@ -35,6 +35,7 @@ import com.mdmoney.ui.screens.OneOffSheet
 import com.mdmoney.ui.screens.ReportsScreen
 import com.mdmoney.ui.screens.SettingsScreen
 import com.mdmoney.ui.screens.SetupScreen
+import com.mdmoney.ui.screens.VaultChangeDialog
 
 /** Provides the current language's strings to the whole tree. */
 val LocalStrings = staticCompositionLocalOf<Strings> { EnStrings }
@@ -79,6 +80,7 @@ fun App(storage: VaultStorage, settings: AppSettings, dbPath: String, initialAcc
                             ReinoTabBar(current = state.tab, onSelect = { model.selectTab(it) })
                         }
                     }
+                    state.vaultChange?.let { VaultChangeDialog(model, it, state.vaultBusy) }
                     state.editor?.let { EditExpenseSheet(model, it, state.categories) }
                     state.oneOff?.let { OneOffSheet(model, it) }
                     state.ledger?.let { LedgerSheet(model, it, state.categories) }

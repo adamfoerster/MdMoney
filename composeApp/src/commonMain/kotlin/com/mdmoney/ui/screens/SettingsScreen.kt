@@ -22,6 +22,7 @@ import com.mdmoney.LocalStrings
 import com.mdmoney.data.DecimalSeparator
 import com.mdmoney.ui.AppModel
 import com.mdmoney.ui.UiState
+import com.mdmoney.ui.VaultNotice
 import com.mdmoney.ui.components.Eyebrow
 import com.mdmoney.ui.components.HairlineDivider
 import com.mdmoney.ui.components.ReinoButton
@@ -79,7 +80,32 @@ fun SettingsScreen(model: AppModel, state: UiState) {
                 color = reino.inkSoft,
                 modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
             )
-            ReinoButton(s.changeVault, onClick = { model.pickVault() }, variant = ReinoButtonVariant.Secondary)
+            ReinoButton(
+                s.changeVault,
+                onClick = { model.pickVault() },
+                variant = ReinoButtonVariant.Secondary,
+                enabled = !state.vaultBusy,
+            )
+            Spacer(Modifier.height(12.dp))
+            ReinoButton(
+                s.reloadData,
+                onClick = { model.reload() },
+                variant = ReinoButtonVariant.Secondary,
+                enabled = state.hasVault && !state.vaultBusy,
+            )
+            state.vaultNotice?.let { notice ->
+                Text(
+                    when (notice) {
+                        VaultNotice.Reloaded -> s.dataReloaded
+                        VaultNotice.Failed -> s.vaultFailed
+                        is VaultNotice.Conflicts -> s.moveConflicts + "\n" + notice.paths.joinToString("\n")
+                        is VaultNotice.NotDeleted -> s.moveNotDeleted + "\n" + notice.paths.joinToString("\n")
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = reino.inkSoft,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
 
             Spacer(Modifier.height(24.dp))
             HairlineDivider()
