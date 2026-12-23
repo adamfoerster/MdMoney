@@ -96,10 +96,12 @@ suspend fun moveVault(from: VaultStorage, to: VaultStorage): MoveResult {
         check(to.content(item) == content) { "${item.path} was not copied intact" }
     }
 
+    // Storage deletes don't report failure, so look for the file afterwards.
     val notDeleted = toDelete.filter { item ->
         runCatching {
             if (item.account == null) from.deleteRootFile(item.name) else from.delete(item.account, item.name)
-        }.isFailure
+            from.content(item) != null
+        }.getOrDefault(true)
     }
     return MoveResult.Moved(notDeleted.map { it.path })
 }

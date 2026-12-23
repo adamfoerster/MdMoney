@@ -89,6 +89,16 @@ class IosVaultStorage(
         NSString_writeToURL(content, url)
     }
 
+    override suspend fun delete(account: String, fileName: String) {
+        val url = accountUrl(account)?.URLByAppendingPathComponent(fileName) ?: return
+        fileManager.removeItemAtURL(url, error = null)
+    }
+
+    override suspend fun deleteRootFile(fileName: String) {
+        val url = requireRoot().URLByAppendingPathComponent(fileName) ?: return
+        fileManager.removeItemAtURL(url, error = null)
+    }
+
     override suspend fun readRootFile(fileName: String): String? {
         val url = requireRoot().URLByAppendingPathComponent(fileName) ?: return null
         return NSString_stringWithContentsOfURL(url)
@@ -99,19 +109,7 @@ class IosVaultStorage(
         NSString_writeToURL(content, url)
     }
 
-    override suspend fun delete(account: String, fileName: String) {
-        remove(accountUrl(account)?.URLByAppendingPathComponent(fileName), "$account/$fileName")
-    }
-
-    override suspend fun deleteRootFile(fileName: String) {
-        remove(requireRoot().URLByAppendingPathComponent(fileName), fileName)
-    }
-
     // --- helpers ---
-
-    private fun remove(url: NSURL?, label: String) {
-        check(url != null && fileManager.removeItemAtURL(url, null)) { "Cannot delete $label" }
-    }
 
     private fun requireRoot(): NSURL = rootUrl ?: error("No vault selected")
 

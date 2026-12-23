@@ -32,6 +32,8 @@ import com.mdmoney.domain.parseVaultLink
  * a single zero line in that month. A note that carries monthly amounts is an expense whatever else
  * it says; a real ledger keeps its money in the table, never in month keys.
  *
+ * A ledger of money received adds `type: income`; without it the table is spending.
+ *
  * Unknown frontmatter keys and any prose around the table are preserved; `total` is always
  * recomputed from the rows so the two can't drift apart.
  */
@@ -39,6 +41,9 @@ object LedgerMapper {
 
     private const val KEY_MONTH = "month"
     private const val KEY_TOTAL = "total"
+    private const val KEY_TYPE = "type"
+    private const val TYPE_INCOME = "income"
+    private const val KEY_TRANSFER = "transfer"
 
     /** True when [content] parses as a ledger rather than a plain expense note. */
     fun isLedger(content: String): Boolean = isLedger(FrontmatterParser.parse(content))
@@ -68,6 +73,9 @@ object LedgerMapper {
             year = note.scalar("year")?.toIntOrNull() ?: fallbackYear,
             month = month,
             entries = readTable(note.body),
+            income = note.scalar(KEY_TYPE) == TYPE_INCOME,
+            transfer = note.scalar(KEY_TRANSFER)?.takeIf { it.isNotBlank() },
+            patterns = MatchPatterns.read(note),
         )
     }
 
@@ -88,9 +96,52 @@ object LedgerMapper {
         note.setScalar("year", ledger.year.toString())
         note.setScalar(KEY_MONTH, ledger.month.english)
         note.setScalar(KEY_TOTAL, formatAmount(ledger.total))
+        // Only an income ledger says so; a spending one stays without `type:`, as it always was.
+        if (ledger.income) {
+            note.setScalar(KEY_TYPE, TYPE_INCOME, after = "title")
+        } else if (note.scalar(KEY_TYPE) == TYPE_INCOME) {
+            note.removeKey(KEY_TYPE)
+        }
+
+        if (ledger.transfer != null) {
+            note.setScalar(KEY_TRANSFER, ledger.transfer, after = "title")
+        } else if (note.hasKey(KEY_TRANSFER)) {
+            note.removeKey(KEY_TRANSFER)
+        }
 
         val rebuilt = MarkdownNote(note.entries, replaceTable(note.body, renderTable(ledger.sorted())))
         return FrontmatterParser.serialize(rebuilt)
+    }
+
+    // --- rows inside a plain expense note ---
+
+    /** Every `| date | note | amount |` row in [content]'s body, whatever kind of note it is. */
+    fun tableEntries(content: String): List<LedgerEntry> = readTable(FrontmatterParser.parse(content).body)
+
+    /**
+     * Adds [added] to the Date | Note | Amount table in [content]'s body, for a plain expense note
+     * that keeps the purchases behind a month's amount. Only a table with exactly that header is
+     * rewritten; any other table the user keeps there is left alone and a new one is appended.
+     */
+    fun withAppendedRows(content: String, added: List<LedgerEntry>): String {
+        val note = FrontmatterParser.parse(content)
+        val lines = note.body.replace("\r\n", "\n").split("\n")
+        val first = lines.indexOfFirst { l ->
+            splitRow(l)?.map { it.lowercase() } == listOf(COL_DATE, COL_NOTE, COL_AMOUNT).map { it.lowercase() }
+        }
+        val body = if (first < 0) {
+            val prose = note.body.trimEnd('\n')
+            (if (prose.isBlank()) "\n" else "$prose\n\n") + renderTable(added.sortedByDescending { it.date })
+        } else {
+            var last = first
+            while (last + 1 < lines.size && splitRow(lines[last + 1]) != null) last++
+            val existing = readTable(lines.subList(first, last + 1).joinToString("\n"))
+            val table = renderTable((existing + added).sortedByDescending { it.date }).trimEnd('\n')
+            val before = if (first == 0) "" else lines.take(first).joinToString("\n") + "\n"
+            val after = lines.drop(last + 1).joinToString("\n")
+            before + table + (if (after.isEmpty()) "\n" else "\n$after")
+        }
+        return FrontmatterParser.serialize(MarkdownNote(note.entries, body))
     }
 
     // --- table ---

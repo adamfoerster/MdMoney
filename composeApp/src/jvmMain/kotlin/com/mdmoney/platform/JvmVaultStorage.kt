@@ -7,7 +7,6 @@ import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
-import javax.swing.JFileChooser
 
 /** Desktop storage: a plain folder on disk, chosen via a Swing directory picker. */
 class JvmVaultStorage(
@@ -23,12 +22,7 @@ class JvmVaultStorage(
     override fun hasVault(): Boolean = root != null
 
     override suspend fun pickFolder(): PickedFolder? = withContext(Dispatchers.Swing) {
-        val chooser = JFileChooser().apply {
-            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-            dialogTitle = "Selecione a pasta do vault"
-            root?.let { currentDirectory = it }
-        }
-        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) picked(chooser.selectedFile) else null
+        NativeFileDialog.openDirectory("Selecione a pasta do vault", root)?.let { picked(it) }
     }
 
     /** What picking [folder] yields; separate from the Swing dialog so tests can drive it. */
@@ -68,20 +62,22 @@ class JvmVaultStorage(
         File(dir, fileName).writeText(content)
     }
 
+    override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
+        File(File(requireRoot(), account), fileName).delete()
+        Unit
+    }
+
+    override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
+        File(requireRoot(), fileName).delete()
+        Unit
+    }
+
     override suspend fun readRootFile(fileName: String): String? = withContext(Dispatchers.IO) {
         File(requireRoot(), fileName).takeIf { it.isFile }?.readText()
     }
 
     override suspend fun writeRootFile(fileName: String, content: String) = withContext(Dispatchers.IO) {
         File(requireRoot(), fileName).writeText(content)
-    }
-
-    override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
-        Files.delete(File(File(requireRoot(), account), fileName).toPath())
-    }
-
-    override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
-        Files.delete(File(requireRoot(), fileName).toPath())
     }
 
     private fun requireRoot(): File = root ?: error("No vault selected")

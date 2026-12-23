@@ -30,15 +30,15 @@ interface VaultStorage {
 
     suspend fun write(account: String, fileName: String, content: String)
 
+    /** Removes the note [fileName] from [account]; a note that isn't there is not an error. */
+    suspend fun delete(account: String, fileName: String)
+
     /** Reads a file directly at the vault root (e.g. an account metadata file), or null if absent. */
     suspend fun readRootFile(fileName: String): String?
 
     suspend fun writeRootFile(fileName: String, content: String)
 
-    /** Deletes a note inside [account]; throws if it is still there afterwards. */
-    suspend fun delete(account: String, fileName: String)
-
-    /** Deletes a file at the vault root; throws if it is still there afterwards. */
+    /** Deletes a file at the vault root; a file that isn't there is not an error. */
     suspend fun deleteRootFile(fileName: String)
 }
 

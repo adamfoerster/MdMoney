@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -18,9 +21,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import com.mdmoney.data.AppSettings
 import com.mdmoney.data.VaultStorage
+import com.mdmoney.domain.groupTitles
+import com.mdmoney.ui.mostUsedCategories
+import com.mdmoney.importer.ImportPlatform
 import com.mdmoney.ui.AppModel
 import com.mdmoney.ui.HomeTab
 import com.mdmoney.ui.MdMoneyTheme
+import com.mdmoney.ui.Notice
 import com.mdmoney.ui.Screen
 import com.mdmoney.ui.components.ReinoTabBar
 import com.mdmoney.ui.i18n.EnStrings
@@ -30,6 +37,7 @@ import com.mdmoney.ui.screens.AccountGridScreen
 import com.mdmoney.ui.screens.AccountsScreen
 import com.mdmoney.ui.screens.EditExpenseSheet
 import com.mdmoney.ui.screens.HomeScreen
+import com.mdmoney.ui.screens.ImportScreen
 import com.mdmoney.ui.screens.LedgerSheet
 import com.mdmoney.ui.screens.OneOffSheet
 import com.mdmoney.ui.screens.ReportsScreen
@@ -50,9 +58,15 @@ val LocalDecimalSeparator = staticCompositionLocalOf { '.' }
 val LocalCurrencySymbol = staticCompositionLocalOf { "" }
 
 @Composable
-fun App(storage: VaultStorage, settings: AppSettings, dbPath: String, initialAccount: String? = null) {
+fun App(
+    storage: VaultStorage,
+    settings: AppSettings,
+    dbPath: String,
+    initialAccount: String? = null,
+    importPlatform: ImportPlatform? = null,
+) {
     val scope = rememberCoroutineScope()
-    val model = remember { AppModel(storage, settings, scope, dbPath, initialAccount) }
+    val model = remember { AppModel(storage, settings, scope, dbPath, initialAccount, importPlatform) }
     val state by model.state.collectAsState()
 
     MdMoneyTheme {
@@ -68,6 +82,7 @@ fun App(storage: VaultStorage, settings: AppSettings, dbPath: String, initialAcc
                         Screen.Setup -> SetupScreen(model, state)
                         Screen.Settings -> SettingsScreen(model, state)
                         Screen.Accounts -> AccountsScreen(model, state)
+                        Screen.Import -> model.statementImport?.let { ImportScreen(model, it, state) }
                         Screen.AccountShell -> Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 when (state.tab) {
@@ -81,9 +96,37 @@ fun App(storage: VaultStorage, settings: AppSettings, dbPath: String, initialAcc
                         }
                     }
                     state.vaultChange?.let { VaultChangeDialog(model, it, state.vaultBusy) }
-                    state.editor?.let { EditExpenseSheet(model, it, state.categories) }
+                    state.editor?.let { editor ->
+                        val groups = editor.original?.let { o ->
+                            o.groupableMonth?.let { groupTitles(state.expenses, it, o.isIncome) }
+                        }.orEmpty()
+                        EditExpenseSheet(
+                            model, editor, state.categories, groups,
+                            accountTitle = state.accountTitle ?: state.selectedAccount.orEmpty(),
+                            year = state.year,
+                            mostUsed = mostUsedCategories(state.expenses),
+                        )
+                    }
                     state.oneOff?.let { OneOffSheet(model, it) }
-                    state.ledger?.let { LedgerSheet(model, it, state.categories) }
+                    state.ledger?.let {
+                        LedgerSheet(model, it, state.categories, state.expenses)
+                    }
+                    state.notice?.let { notice ->
+                        AlertDialog(
+                            onDismissRequest = { model.dismissNotice() },
+                            text = {
+                                val s = LocalStrings.current
+                                Text(
+                                    when (notice) {
+                                        Notice.CANNOT_MOVE -> s.cannotMoveNotice
+                                        Notice.CANNOT_RENAME -> s.cannotRenameNotice
+                                        Notice.CANNOT_GROUP -> s.cannotGroupNotice
+                                    },
+                                )
+                            },
+                            confirmButton = { TextButton(onClick = { model.dismissNotice() }) { Text("OK") } },
+                        )
+                    }
                 }
             }
         }

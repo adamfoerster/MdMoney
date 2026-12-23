@@ -11,4 +11,17 @@ interface AppSettings {
     fun decimalSeparator(): String?
 
     fun setDecimalSeparator(code: String?)
+
+    /**
+     * The statement-import model: a preset id (`ImportModelPreset.id`), or a path to a `.gguf` the
+     * user pointed at. Null means the default preset.
+     */
+    fun importModel(): String?
+
+    fun setImportModel(value: String?)
+
+    /** Whether balances and recurring amounts are masked on the accounts list. Off by default. */
+    fun hideAmounts(): Boolean = false
+
+    fun setHideAmounts(hidden: Boolean) {}
 }

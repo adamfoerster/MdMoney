@@ -75,6 +75,16 @@ class AndroidVaultStorage(
         context.contentResolver.openOutputStream(file.uri, "wt")!!.use { it.write(content.encodeToByteArray()) }
     }
 
+    override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
+        accountDir(account)?.findFile(fileName)?.delete()
+        Unit
+    }
+
+    override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
+        root()?.findFile(fileName)?.delete()
+        Unit
+    }
+
     override suspend fun readRootFile(fileName: String): String? = withContext(Dispatchers.IO) {
         val file = root()?.findFile(fileName)?.takeIf { it.isFile } ?: return@withContext null
         context.contentResolver.openInputStream(file.uri)?.use { it.readBytes().decodeToString() }
@@ -85,14 +95,6 @@ class AndroidVaultStorage(
         val file = dir.findFile(fileName) ?: dir.createFile("text/markdown", fileName)
         ?: error("Cannot create $fileName")
         context.contentResolver.openOutputStream(file.uri, "wt")!!.use { it.write(content.encodeToByteArray()) }
-    }
-
-    override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
-        check(accountDir(account)?.findFile(fileName)?.delete() == true) { "Cannot delete $account/$fileName" }
-    }
-
-    override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
-        check(root()?.findFile(fileName)?.delete() == true) { "Cannot delete $fileName" }
     }
 
     private fun root(): DocumentFile? = treeUri?.let { DocumentFile.fromTreeUri(context, it) }

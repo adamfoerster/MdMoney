@@ -15,7 +15,9 @@ import com.mdmoney.domain.Expense
 import com.mdmoney.domain.ExpenseType
 import com.mdmoney.domain.Ledger
 import com.mdmoney.domain.LedgerEntry
+import com.mdmoney.domain.MergeMode
 import com.mdmoney.domain.Month
+import com.mdmoney.importer.ImportPlatform
 import com.mdmoney.platform.currentDay
 import com.mdmoney.platform.currentMonth
 import com.mdmoney.platform.currentYear
@@ -36,6 +38,9 @@ sealed interface Screen {
 
     /** The tabbed shell shown once an account is open (Home / Annual / Reports / Settings). */
     data object AccountShell : Screen
+
+    /** Reading a bank statement or card bill PDF into the open account. */
+    data object Import : Screen
 }
 
 /** Bottom-navigation destinations inside an open account. */
@@ -81,6 +86,14 @@ data class OneOffState(
      * saving returns to that ledger with the new purchase in it rather than dropping back to the list.
      */
     val reopenLedger: Boolean = false,
+    /** The other accounts of the vault, which a transfer can go to. */
+    val otherAccounts: List<String> = emptyList(),
+    /** The real today (`YYYYMMDD`), behind the "Today" / "Yesterday" chips. */
+    val today: String = date,
+    val year: Int = 0,
+    val accountTitle: String = "",
+    /** Category slugs the account uses most, for the category picker. */
+    val mostUsed: List<String> = emptyList(),
 )
 
 data class UiState(
@@ -99,6 +112,12 @@ data class UiState(
     val availableYears: List<Int> = emptyList(),
     val expenses: List<Expense> = emptyList(),
     val homeMonth: Month,
+    /** Home's picked months or day range; null is the usual single [homeMonth]. */
+    val period: Period? = null,
+    /** The ledgers whose purchases a day range splits, by note id — read when the range is set. */
+    val periodLedgers: Map<String, Ledger> = emptyMap(),
+    /** Opening balance of the year the [period] starts in; null when that year has none. */
+    val periodInitial: Double? = null,
     val initialBalance: Double? = null,
     val balance: Double? = null,
     val loading: Boolean = false,
@@ -111,11 +130,21 @@ data class UiState(
     val currency: Currency = Currency.NONE,
     /** The category being read on the Reports tab; null is the list of all of them. */
     val openCategory: String? = null,
+    /** False when the platform offers no statement import. */
+    val canImport: Boolean = false,
+    /** Something the user asked for that could not be done, to be told once. */
+    val notice: Notice? = null,
+    /** The accounts list's per-account balance and unpaid recurring bills, by account folder name. */
+    val summaries: Map<String, AccountSummary> = emptyMap(),
+    /** Masks balances and recurring amounts on the accounts list. */
+    val hideAmounts: Boolean = false,
     val vaultChange: VaultChange? = null,
     /** A vault change or reload is running. */
     val vaultBusy: Boolean = false,
     val vaultNotice: VaultNotice? = null,
 )
+
+enum class Notice { CANNOT_GROUP, CANNOT_MOVE, CANNOT_RENAME }
 
 /**
  * Single app-wide state holder. Plain class exposing a [StateFlow] and intent methods (no AndroidX
@@ -130,6 +159,7 @@ class AppModel(
     private val scope: CoroutineScope,
     dbPath: String,
     private val initialAccount: String? = null,
+    importPlatform: ImportPlatform? = null,
 ) {
     private val repo = VaultRepository(storage, CacheDb(dbPath))
 
@@ -149,15 +179,30 @@ class AppModel(
             screen = if (storage.hasVault()) Screen.Accounts else Screen.Setup,
             year = thisYear,
             homeMonth = thisMonth,
+            canImport = importPlatform != null,
+            hideAmounts = settings.hideAmounts(),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** Statement import, where the platform provides one. */
+    val statementImport: StatementImportModel? = importPlatform?.let { platform ->
+        StatementImportModel(
+            platform = platform,
+            settings = settings,
+            repo = repo,
+            scope = scope,
+            fallbackYear = { thisYear },
+            onImported = { account -> if (account == _state.value.selectedAccount) refreshFromCache(account) },
+        )
+    }
 
     init {
         if (storage.hasVault()) scope.launch {
             _state.update { it.copy(loading = true) }
             val accounts = runCatching { repo.accounts() }.getOrDefault(emptyList())
             _state.update { it.copy(accounts = accounts, loading = false) }
+            loadSummaries(accounts)
             // Optional deep link: open a specific account straight away.
             initialAccount?.takeIf { it in accounts }?.let { openAccount(it) }
         }
@@ -174,8 +219,30 @@ class AppModel(
 
     fun selectTab(tab: HomeTab) = _state.update { it.copy(tab = tab, vaultNotice = null) }
 
-    fun switchAccount() = _state.update {
-        it.copy(screen = Screen.Accounts, selectedAccount = null, editor = null, openCategory = null)
+    fun switchAccount() {
+        val leaving = _state.value.selectedAccount
+        _state.update {
+            it.copy(
+                screen = Screen.Accounts, selectedAccount = null, editor = null, openCategory = null,
+                period = null, periodLedgers = emptyMap(), periodInitial = null,
+            )
+        }
+        // Whatever was edited inside the account has to show on the list it returns to.
+        leaving?.let { scope.launch { refreshSummary(it) } }
+    }
+
+    /** Opens statement import for the open account. */
+    fun openImport() {
+        val account = _state.value.selectedAccount ?: return
+        val importer = statementImport ?: return
+        importer.start(account)
+        _state.update { it.copy(screen = Screen.Import) }
+    }
+
+    /** Leaves statement import, stopping any reading still under way. */
+    fun closeImport() {
+        statementImport?.cancel()
+        _state.update { it.copy(screen = Screen.AccountShell) }
     }
 
     // --- Reports ---
@@ -189,6 +256,7 @@ class AppModel(
         val target = when (it.screen) {
             Screen.Settings -> if (it.hasVault) Screen.Accounts else Screen.Setup
             Screen.AccountShell -> Screen.Accounts
+            Screen.Import -> Screen.AccountShell
             else -> it.screen
         }
         it.copy(screen = target, editor = null)
@@ -239,28 +307,20 @@ class AppModel(
             return
         }
         meta = null
+        statementImport?.cancel()
+        // A fresh state, keeping only what belongs to the app rather than to the vault.
         _state.update {
-            it.copy(
+            UiState(
+                language = it.language,
+                decimalSeparator = it.decimalSeparator,
+                followSystem = it.followSystem,
                 hasVault = true,
                 vaultLabel = storage.vaultLabel(),
                 screen = Screen.Accounts,
-                tab = HomeTab.HOME,
-                accounts = emptyList(),
-                selectedAccount = null,
-                accountTitle = null,
                 year = thisYear,
-                availableYears = emptyList(),
-                expenses = emptyList(),
-                categories = emptyList(),
-                currency = Currency.NONE,
-                initialBalance = null,
-                balance = null,
-                editor = null,
-                oneOff = null,
-                ledger = null,
-                openCategory = null,
-                vaultChange = null,
-                vaultBusy = false,
+                homeMonth = thisMonth,
+                canImport = it.canImport,
+                hideAmounts = it.hideAmounts,
             )
         }
         refreshAccounts().join()
@@ -282,12 +342,16 @@ class AppModel(
             _state.update {
                 it.copy(
                     accounts = accounts,
+                    summaries = emptyMap(),
                     selectedAccount = account,
                     screen = if (account == null && it.screen == Screen.AccountShell) Screen.Accounts else it.screen,
                     currency = meta?.currency ?: Currency.NONE,
                     accountTitle = account?.let { name -> meta?.title ?: name },
                     expenses = emptyList(),
                     categories = emptyList(),
+                    period = null,
+                    periodLedgers = emptyMap(),
+                    periodInitial = null,
                     ledger = null,
                     editor = null,
                     oneOff = null,
@@ -298,6 +362,7 @@ class AppModel(
                 repo.syncAccount(it, thisYear)
                 refreshFromCache(it)
             }
+            loadSummaries(accounts)
         }
         val notice = if (result.isSuccess) VaultNotice.Reloaded else VaultNotice.Failed
         _state.update { it.copy(vaultBusy = false, vaultNotice = notice) }
@@ -307,13 +372,15 @@ class AppModel(
         _state.update { it.copy(loading = true) }
         val accounts = runCatching { repo.accounts() }.getOrDefault(emptyList())
         _state.update { it.copy(accounts = accounts, loading = false) }
+        loadSummaries(accounts)
     }
 
-    fun createAccount(name: String, currency: Currency = Currency.NONE) = scope.launch {
+    fun createAccount(name: String, currency: Currency = Currency.NONE, initialBalance: Double? = null) = scope.launch {
         if (name.isBlank()) return@launch
         runCatching { repo.createAccount(name) }
         // Persist the chosen currency before opening, so the first paint already shows its symbol.
         if (currency.hasSymbol) runCatching { repo.setCurrency(name.trim(), currency) }
+        initialBalance?.let { runCatching { repo.setInitialBalance(name.trim(), thisYear, it) } }
         refreshAccounts().join()
         openAccount(name.trim())
     }
@@ -345,7 +412,85 @@ class AppModel(
         _state.value.selectedAccount?.let { recomputeBalance(it) }
     }
 
-    fun setHomeMonth(month: Month) = _state.update { it.copy(homeMonth = month) }
+    // --- Accounts list summary ---
+
+    /** Paints every account's summary from the cache, then again once each has synced from disk. */
+    private suspend fun loadSummaries(accounts: List<String>) {
+        accounts.forEach { refreshSummary(it) }
+        accounts.forEach { account ->
+            runCatching { repo.syncAccount(account, thisYear) }
+            refreshSummary(account)
+        }
+    }
+
+    private suspend fun refreshSummary(account: String) {
+        val summary = runCatching {
+            val accountMeta = repo.accountMeta(account)
+            val initial = accountMeta.initialBalance(thisYear)
+            val received = repo.receivedTotal(account, thisYear)
+            val paid = repo.paidTotal(account, thisYear)
+            AccountSummary(
+                title = accountMeta.title,
+                currency = accountMeta.currency,
+                balance = initial?.let { it + received - paid },
+                month = thisMonth,
+                pending = pendingRecurring(repo.cachedExpenses(account), thisYear, thisMonth),
+            )
+        }.getOrNull() ?: return
+        _state.update { it.copy(summaries = it.summaries + (account to summary)) }
+    }
+
+    /** Accounts list: marks a recurring bill paid for the current month. Nothing else is editable there. */
+    fun markPaidThisMonth(expense: Expense) {
+        if (expense.isPaid(thisMonth)) return
+        val updated = expense.copy(paid = expense.paid.toMutableMap().apply { put(thisMonth, true) })
+        scope.launch {
+            val resolved = runCatching { repo.cacheSave(updated) }.getOrNull() ?: return@launch
+            refreshSummary(expense.account)
+            persistAsync(expense, resolved)
+        }
+    }
+
+    /** Accounts list: types in a variable bill's amount for the current month. */
+    fun setVariableAmountFromList(expense: Expense, amount: Double?) {
+        val updated = expense.copy(amounts = expense.amounts.toMutableMap().apply { put(thisMonth, amount) })
+        scope.launch {
+            val resolved = runCatching { repo.cacheSave(updated) }.getOrNull() ?: return@launch
+            refreshSummary(expense.account)
+            persistAsync(expense, resolved)
+        }
+    }
+
+    fun setHideAmounts(hidden: Boolean) {
+        settings.setHideAmounts(hidden)
+        _state.update { it.copy(hideAmounts = hidden) }
+    }
+
+    fun setHomeMonth(month: Month) =
+        _state.update { it.copy(homeMonth = month, period = null, periodLedgers = emptyMap(), periodInitial = null) }
+
+    /**
+     * Shows Home over [period] — picked months or a day range — or back over a single month when null.
+     * A day range can cut a ledger's month in two, so those ledgers' purchases are read first; a
+     * months list takes whole months and needs none.
+     */
+    fun setPeriod(period: Period?) = scope.launch {
+        val st = _state.value
+        val account = st.selectedAccount
+        if (period == null || account == null) {
+            _state.update { it.copy(period = null, periodLedgers = emptyMap(), periodInitial = null) }
+            return@launch
+        }
+        val initial = meta?.initialBalance(period.firstDay / 10_000)
+        val ledgers = if (period !is Period.Range) emptyMap() else {
+            val edges = setOf(period.firstDay / 100, period.lastDay / 100)
+            st.expenses
+                .filter { e -> e.ledger && Month.ALL.any { m -> e.amounts[m] != null && e.year * 100 + m.number in edges } }
+                .mapNotNull { e -> runCatching { repo.loadLedger(account, e.id, e.year) }.getOrNull() }
+                .associateBy { it.id }
+        }
+        _state.update { it.copy(period = period, periodLedgers = ledgers, periodInitial = initial) }
+    }
 
     private suspend fun refreshFromCache(account: String) {
         val all = runCatching { repo.cachedExpenses(account) }.getOrDefault(emptyList())
@@ -394,7 +539,9 @@ class AppModel(
 
     fun openAdd() = _state.update { st ->
         val account = st.selectedAccount ?: return@update st
-        st.copy(editor = EditorState(isNew = true, original = null, initial = Expense.empty(account, st.year)))
+        st.copy(
+            editor = EditorState(isNew = true, original = null, initial = Expense.empty(account, st.year), defaultMonth = st.homeMonth),
+        )
     }
 
     /**
@@ -415,8 +562,28 @@ class AppModel(
                 knownGroups = st.expenses.filter { it.ledger }.map { it.title }.distinct().sorted(),
                 knownCategories = st.categories,
                 reopenLedger = reopenLedger,
+                otherAccounts = st.accounts.filter { it != st.selectedAccount },
+                today = LedgerEntry.dateOf(thisYear, thisMonth.number, currentDay()),
+                year = st.year,
+                accountTitle = st.accountTitle ?: st.selectedAccount.orEmpty(),
+                mostUsed = mostUsedCategories(st.expenses),
             ),
         )
+    }
+
+    /**
+     * Transfers [amount] (sign ignored) from the open account to [to]: it is spent here and received
+     * there. [outTitle] and [inTitle] name the two groups the rows land in.
+     */
+    fun saveTransfer(to: String, outTitle: String, inTitle: String, date: String, note: String, amount: Double?) = scope.launch {
+        val account = _state.value.selectedAccount ?: return@launch
+        val month = _state.value.oneOff?.month ?: _state.value.homeMonth
+        val year = _state.value.year
+        _state.update { it.copy(oneOff = null) }
+        if (amount == null) return@launch
+        runCatching { repo.addTransfer(account, to, year, month, outTitle, inTitle, date, note.trim(), amount) }
+        refreshFromCache(account)
+        refreshSummary(to)
     }
 
     fun closeOneOff() = _state.update { it.copy(oneOff = null) }
@@ -479,6 +646,59 @@ class AppModel(
         _state.update { it.copy(ledger = updated) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
+
+    /** Moves a purchase of the open group into the group titled [toTitle] (made when new). */
+    fun moveLedgerEntry(entry: LedgerEntry, toTitle: String) = scope.launch {
+        val current = _state.value.ledger ?: return@launch
+        val moved = runCatching { repo.moveEntry(current, entry, toTitle) }.getOrNull() ?: return@launch
+        _state.update { it.copy(ledger = moved.first) }
+        _state.value.selectedAccount?.let { refreshFromCache(it) }
+    }
+
+    /**
+     * Moves a purchase of the open group into the recurring expense [target], as that month's value
+     * or added to it ([mode]). Says so when the target can't take it.
+     */
+    fun moveLedgerEntryToRecurring(entry: LedgerEntry, target: Expense, mode: MergeMode) = scope.launch {
+        val current = _state.value.ledger ?: return@launch
+        val moved = runCatching { repo.moveEntryToRecurring(current, entry, target, mode) }.getOrNull()
+        _state.update { it.copy(ledger = moved?.first ?: it.ledger, notice = if (moved == null) Notice.CANNOT_MOVE else it.notice) }
+        _state.value.selectedAccount?.let { refreshFromCache(it) }
+    }
+
+    /** Renames the open group; says so when another group of the month already has that name. */
+    fun renameLedger(title: String) = scope.launch {
+        val current = _state.value.ledger ?: return@launch
+        if (title.isBlank()) return@launch
+        val renamed = runCatching { repo.renameLedger(current, title) }.getOrNull()
+        _state.update { it.copy(ledger = renamed ?: it.ledger, notice = if (renamed == null) Notice.CANNOT_RENAME else it.notice) }
+        _state.value.selectedAccount?.let { refreshFromCache(it) }
+    }
+
+    /** Files the open group under [category] (null for none). */
+    fun setLedgerCategory(category: String?) = scope.launch {
+        val current = _state.value.ledger ?: return@launch
+        val updated = runCatching { repo.setLedgerCategory(current, category) }.getOrNull() ?: return@launch
+        _state.update { it.copy(ledger = updated) }
+        _state.value.selectedAccount?.let { refreshFromCache(it) }
+    }
+
+    /** Takes a purchase out of the open group, as a note of its own. */
+    fun ungroupLedgerEntry(entry: LedgerEntry) = scope.launch {
+        val current = _state.value.ledger ?: return@launch
+        val result = runCatching { repo.ungroupEntry(current, entry) }.getOrNull() ?: return@launch
+        _state.update { it.copy(ledger = result.first) }
+        _state.value.selectedAccount?.let { refreshFromCache(it) }
+    }
+
+    /** Folds a plain one-off into the group titled [toTitle] of its month; says so when it can't. */
+    fun groupExpense(expense: Expense, toTitle: String) = scope.launch {
+        val moved = runCatching { repo.groupExpense(expense, toTitle) }.getOrNull()
+        _state.update { it.copy(editor = null, notice = if (moved == null) Notice.CANNOT_GROUP else null) }
+        _state.value.selectedAccount?.let { refreshFromCache(it) }
+    }
+
+    fun dismissNotice() = _state.update { it.copy(notice = null) }
 
     /** Add an income entry (salary, bonus); amounts are then entered per month like a variable bill. */
     fun openAddIncome() = _state.update { st ->
