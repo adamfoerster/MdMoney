@@ -192,7 +192,7 @@ class VaultRepository(
                     continue
                 }
                 val expense = ExpenseMapper.read(noteId!!, account, content, group.first().year)
-                val updated = expense.withAddedLines(group)
+                val updated = expense.withAddedLines(group, LedgerMapper.tableEntries(content))
                 val text = MatchPatterns.withAdded(
                     LedgerMapper.withAppendedRows(ExpenseMapper.write(content, expense, updated, links), group.map { it.entry }),
                     group.mapNotNull { it.learn },
@@ -471,11 +471,20 @@ class VaultRepository(
         return if (i < 0) this else toMutableList().apply { removeAt(i) }
     }
 
-    /** [this] with each line's amount added to its month, and those months marked paid/received. */
-    private fun Expense.withAddedLines(lines: List<ImportEntry>): Expense {
+    /**
+     * [this] with each line's amount in its month, and those months marked paid/received. A month
+     * neither paid nor holding a row in [kept] only has a forecast, which the real charge replaces —
+     * adding to it would count the same bill twice. Any other month grows by the line.
+     */
+    private fun Expense.withAddedLines(lines: List<ImportEntry>, kept: List<LedgerEntry>): Expense {
         val sums = lines.groupBy { it.month }.mapValues { (_, l) -> l.sumOf { it.entry.amount } }
         return copy(
-            amounts = amounts + sums.mapValues { (m, s) -> round(((amounts[m] ?: 0.0) + s) * 100) / 100 },
+            amounts = amounts + sums.mapValues { (m, s) ->
+                val prefix = LedgerEntry.dateOf(year, m.number, 1).dropLast(2)
+                val settled = isPaid(m) || kept.any { it.date.startsWith(prefix) }
+                val before = if (settled) amounts[m] ?: 0.0 else 0.0
+                round((before + s) * 100) / 100
+            },
             // Statement lines are money that has already moved.
             paid = paid + sums.mapValues { true },
         )

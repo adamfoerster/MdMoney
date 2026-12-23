@@ -117,14 +117,14 @@ class StatementImportFlowTest {
         ImportEntry(2026, Month.AUG, "Walmart", null, income = false, LedgerEntry("202608${day.toString().padStart(2, '0')}", note, amount), noteId = "Walmart")
 
     @Test
-    fun lines_filed_under_a_plain_note_grow_its_month_and_keep_what_it_had() = runBlocking {
+    fun lines_filed_under_a_plain_note_replace_the_forecast_of_an_unpaid_month() = runBlocking {
         File(vault, "nubank/Walmart.md").writeText(walmart)
         val result = repo.importEntries(account, listOf(inWalmart(3, "Compra A", 10.25), inWalmart(9, "Compra B", 4.0)))
 
         assertEquals(2, result.added)
         assertEquals(1, result.notes)
         val text = File(vault, "nubank/Walmart.md").readText()
-        assertTrue("aug: 34.75" in text, "20.50 + 10.25 + 4.00: $text")
+        assertTrue("aug: 14.25" in text, "10.25 + 4.00, not on top of the 20.50 forecast: $text")
         assertTrue("aug-paid: true" in text, text)
         assertTrue("jul: 100" in text && "jul-paid: false" in text, "other months untouched: $text")
         assertTrue("renewal_date: 2027-01-01" in text, "unknown keys survive: $text")
@@ -201,8 +201,26 @@ class StatementImportFlowTest {
         repo.importEntries(account, listOf(inWalmart(9, "Compra B", 5.0)))
         val text = File(vault, "nubank/Walmart.md").readText()
         assertEquals(1, Regex("""\| Date""").findAll(text).count(), "one table, not two: $text")
-        assertTrue("aug: 35.5" in text, text)
+        assertTrue("aug: 15" in text, "10 + 5, the 20.50 forecast gone: $text")
         assertTrue("Compra A" in text && "Compra B" in text, text)
+    }
+
+    @Test
+    fun a_line_adds_to_a_month_already_marked_paid() = runBlocking {
+        File(vault, "nubank/Walmart.md").writeText(walmart.replace("aug-paid: false", "aug-paid: true"))
+        repo.importEntries(account, listOf(inWalmart(3, "Compra A", 10.0)))
+        val text = File(vault, "nubank/Walmart.md").readText()
+        assertTrue("aug: 30.5" in text, "20.50 already paid + 10: $text")
+    }
+
+    @Test
+    fun a_line_adds_to_an_unpaid_month_that_already_holds_rows() = runBlocking {
+        File(vault, "nubank/Walmart.md").writeText(walmart)
+        repo.importEntries(account, listOf(inWalmart(3, "Compra A", 10.0)))
+        val note = File(vault, "nubank/Walmart.md")
+        note.writeText(note.readText().replace("aug-paid: true", "aug-paid: false"))
+        repo.importEntries(account, listOf(inWalmart(9, "Compra B", 5.0)))
+        assertTrue("aug: 15" in note.readText(), "the 10 was a real purchase, not a forecast: ${note.readText()}")
     }
 
     @Test

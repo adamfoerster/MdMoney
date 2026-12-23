@@ -12,6 +12,14 @@ heading when you cut a release.
 
 ## [Unreleased]
 
+## [1.27.1] — 2026-12-23
+
+### Fixed
+
+- Statement import no longer counts a bill twice. A line filed under a recurring item now replaces
+  the month's forecast; it is still added when the month is already marked paid or already holds an
+  imported line.
+
 ## [1.27.0] — 2026-12-23
 
 ### Added

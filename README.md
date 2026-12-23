@@ -128,8 +128,9 @@ Importing a file of the same name again replaces its item. It is a reminder for 
 duplicate check still goes by the lines themselves.
 
 Statement import can also file a line under an existing **plain** note (a recurring bill or an income
-line) instead of a ledger. The note stays a plain note: the line's amount is added to that month's
-value, the month is marked paid/received, and the line itself is appended to a `| Date | Note |
+line) instead of a ledger. The note stays a plain note: the line's amount replaces that month's
+value when it is only a forecast (not marked paid, no rows for the month yet) and is added to it
+otherwise, the month is marked paid/received, and the line itself is appended to a `| Date | Note |
 Amount |` table in the body — the same table a ledger uses — so the purchases behind the number stay
 visible and a repeated import is recognised. Only a table with that exact header is rewritten; any
 other table in the note is left alone.
