@@ -17,7 +17,7 @@
 | Packages | `data/`, `domain/`, `importer/`, `platform/`, `ui/{components,i18n,screens,theme}` |
 | Android release | `./gradlew :composeApp:bundleRelease :composeApp:assembleRelease` |
 | Signing prefix | `mdmoney` (no `signingConfig` yet → publisher signs with jarsigner/apksigner) |
-| Windows .exe | `./gradlew :composeApp:windowsExe` → `composeApp/build/windows/` (Windows version shifted to 1.x, per-user) |
+| Windows .exe | `./gradlew :composeApp:windowsExe` → `composeApp/build/windows/` (per-user) |
 | macOS .dmg | `./gradlew :composeApp:packageDmg` — **fails while 0.x** (macOS packageVersion is not shifted, G4) |
 | Site page | `../obsidian/90. Assets/reinoeterno.online/MdMoney - novidades.md` |
 | Build note | `org.gradle.configuration-cache=false` here — don't pass `--configuration-cache` |

@@ -234,9 +234,9 @@ The storage layer is the only platform-specific code, behind the `VaultStorage` 
   `./gradlew :composeApp:installDebug`.
 - **iOS:** open `iosApp/iosApp.xcodeproj` in Xcode and run (the build embeds the Kotlin framework).
 - **Tests:** `./gradlew :composeApp:jvmTest`
-- **Windows installer:** `./gradlew :composeApp:windowsExe` → `composeApp/build/windows/MdMoney-1.<minor>.<patch>.exe`.
-  The plugin downloads the WiX Toolset on first run. While the app is `0.x.y` the installer is versioned
-  `1.x.y` (Windows rejects a leading zero); `upgradeUuid` is pinned so a newer installer upgrades in place.
+- **Windows installer:** `./gradlew :composeApp:windowsExe` → `composeApp/build/windows/MdMoney-<version>.exe`.
+  The plugin downloads the WiX Toolset on first run. The version must stay above 1.26.0, which is
+  what 0.26.0 was packaged as; `upgradeUuid` is pinned so a newer installer upgrades in place.
   It installs per user (`%LocalAppData%\Programs`, no admin rights).
 - **Desktop with hot reload:** `./gradlew :composeApp:hotRunJvm --auto` — edits to composables land in the
   running window. This one needs a **JetBrains Runtime**, since redefining a class in a live JVM is a

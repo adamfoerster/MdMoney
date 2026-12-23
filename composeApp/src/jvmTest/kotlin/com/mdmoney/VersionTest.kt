@@ -51,6 +51,13 @@ class VersionTest {
     }
 
     @Test
+    fun version_never_drops_below_what_windows_already_has_installed() {
+        // 0.26.0 was packaged as 1.26.0, so Windows takes anything lower for a downgrade.
+        val (major, minor) = declaredVersion.split(".").map { it.toInt() }
+        assertTrue(major > 1 || (major == 1 && minor > 26), "'$declaredVersion' would not upgrade 1.26.0")
+    }
+
+    @Test
     fun ios_project_matches_the_declared_version() {
         // Xcode can't read gradle.properties, so the pbxproj holds its own copy of the version.
         val pbxproj = File(root, "iosApp/iosApp.xcodeproj/project.pbxproj")
