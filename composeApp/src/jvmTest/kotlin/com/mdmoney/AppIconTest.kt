@@ -1,5 +1,6 @@
 package com.mdmoney
 
+import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -29,6 +30,41 @@ class AppIconTest {
         val dark = file("icon/mdmoney-dark.svg").readText()
         listOf("#F4EEE2", "#28221B", "#9C7C43").forEach { assertTrue(it in light, "light SVG lost $it") }
         listOf("#1C1712", "#F0E7D8", "#C99B57").forEach { assertTrue(it in dark, "dark SVG lost $it") }
+    }
+
+    @Test
+    fun source_svgs_draw_no_outline_around_the_scale() {
+        val light = file("icon/mdmoney-light.svg").readText()
+        val dark = file("icon/mdmoney-dark.svg").readText()
+        assertFalse("#C9BCA2" in light, "light SVG still draws the outline")
+        assertFalse("#3A322A" in dark, "dark SVG still draws the outline")
+    }
+
+    /**
+     * The outline was a square inset 10 units into the 120 viewBox. The artwork spans x 15-105 and y 33-91,
+     * so the middle of each of its four sides must be plain background at every raster size.
+     */
+    @Test
+    fun raster_icons_show_only_background_where_the_outline_was() {
+        val set = "iosApp/iosApp/Assets.xcassets/AppIcon.appiconset"
+        val light = 0xF4EEE2
+        val images = buildList {
+            add(Triple("AppIcon.png", ImageIO.read(file("$set/AppIcon.png")), light))
+            add(Triple("AppIcon-Dark.png", ImageIO.read(file("$set/AppIcon-Dark.png")), 0x1C1712))
+            add(Triple("mdmoney.png", ImageIO.read(file("composeApp/icons/mdmoney.png")), light))
+            icoImages().forEach { (size, image) -> add(Triple("mdmoney.ico ${size}px", image, light)) }
+            icnsImages().forEach { (type, image) -> add(Triple("mdmoney.icns $type", image, light)) }
+        }
+        assertEquals(17, images.size, "2 iOS PNGs, 1 Linux PNG, 7 ico entries, 7 icns entries")
+
+        val outlined = images.filter { (_, image, background) ->
+            val w = image.width
+            val a = w * 10 / 120
+            val b = w * 110 / 120
+            val m = w / 2
+            listOf(a to m, b to m, m to a, m to b).any { (x, y) -> image.getRGB(x, y) and 0xFFFFFF != background }
+        }.map { it.first }
+        assertEquals(emptyList<String>(), outlined, "icons still showing the outline")
     }
 
     @Test
@@ -101,19 +137,43 @@ class AppIconTest {
         icons.forEach { file("composeApp/$it") }
     }
 
-    @Test
-    fun windows_ico_is_well_formed_and_goes_up_to_256() {
+    /** Every image in the Windows icon, paired with the size its directory entry declares. */
+    private fun icoImages(): List<Pair<Int, BufferedImage>> {
         val bytes = file("composeApp/icons/mdmoney.ico").readBytes()
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0, buf.getShort(0).toInt())
         assertEquals(1, buf.getShort(2).toInt(), "type 1 = icon")
         val count = buf.getShort(4).toInt()
-        val sizes = (0 until count).map { i ->
+        return (0 until count).map { i ->
             val entry = 6 + 16 * i
             val length = buf.getInt(entry + 8)
             val offset = buf.getInt(entry + 12)
             val image = ImageIO.read(ByteArrayInputStream(bytes, offset, length))
             val declared = (bytes[entry].toInt() and 0xFF).let { if (it == 0) 256 else it }
+            declared to image
+        }
+    }
+
+    /** Every image in the macOS icon, paired with its four-letter type. */
+    private fun icnsImages(): List<Pair<String, BufferedImage>> {
+        val bytes = file("composeApp/icons/mdmoney.icns").readBytes()
+        val buf = ByteBuffer.wrap(bytes)
+        assertEquals("icns", String(bytes, 0, 4, Charsets.US_ASCII))
+        assertEquals(bytes.size, buf.getInt(4), "icns header length")
+        return buildList {
+            var at = 8
+            while (at < bytes.size) {
+                val length = buf.getInt(at + 4)
+                val image = ImageIO.read(ByteArrayInputStream(bytes, at + 8, length - 8))
+                add(String(bytes, at, 4, Charsets.US_ASCII) to image)
+                at += length
+            }
+        }
+    }
+
+    @Test
+    fun windows_ico_is_well_formed_and_goes_up_to_256() {
+        val sizes = icoImages().mapIndexed { i, (declared, image) ->
             assertEquals(declared, image.width, "entry $i declares a size its PNG doesn't have")
             image.width
         }
@@ -122,29 +182,17 @@ class AppIconTest {
 
     @Test
     fun macos_icns_is_well_formed_and_goes_up_to_1024() {
-        val bytes = file("composeApp/icons/mdmoney.icns").readBytes()
-        val buf = ByteBuffer.wrap(bytes)
-        assertEquals("icns", String(bytes, 0, 4, Charsets.US_ASCII))
-        assertEquals(bytes.size, buf.getInt(4), "icns header length")
-        val entries = buildList {
-            var at = 8
-            while (at < bytes.size) {
-                val length = buf.getInt(at + 4)
-                val image = ImageIO.read(ByteArrayInputStream(bytes, at + 8, length - 8))
-                add(String(bytes, at, 4, Charsets.US_ASCII) to image.width)
-                at += length
-            }
-        }
         assertEquals(
             listOf("icp4" to 16, "icp5" to 32, "icp6" to 64, "ic07" to 128, "ic08" to 256, "ic09" to 512, "ic10" to 1024),
-            entries,
+            icnsImages().map { (type, image) -> type to image.width },
         )
     }
 
     @Test
     fun desktop_window_icon_is_the_full_light_icon() {
         val vector = file("composeApp/src/commonMain/composeResources/drawable/app_icon.xml").readText()
-        listOf("#F4EEE2", "#C9BCA2", "#28221B", "#9C7C43").forEach { assertTrue(it in vector, "window icon lacks $it") }
+        listOf("#F4EEE2", "#28221B", "#9C7C43").forEach { assertTrue(it in vector, "window icon lacks $it") }
+        assertFalse("#C9BCA2" in vector, "window icon still draws the outline")
         assertTrue("app_icon" in file("composeApp/src/jvmMain/kotlin/com/mdmoney/main.kt").readText())
     }
 }

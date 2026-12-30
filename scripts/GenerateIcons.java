@@ -113,11 +113,6 @@ public class GenerateIcons {
                 && b.getWidth() >= size && b.getHeight() >= size;
         }
 
-        /** The inset border: it frames the square icon and has no place inside a launcher's mask. */
-        boolean isFrame() {
-            return kind.equals("rect") && fill == null;
-        }
-
         BasicStroke basicStroke(double scale) {
             int javaCap = switch (cap) {
                 case "square" -> BasicStroke.CAP_SQUARE;
@@ -238,10 +233,10 @@ public class GenerateIcons {
         }
 
         List<Element> artwork() {
-            return elements.stream().filter(e -> !e.isBackground(size) && !e.isFrame()).toList();
+            return elements.stream().filter(e -> !e.isBackground(size)).toList();
         }
 
-        /** The full square icon, background and frame included, as a vector drawable. */
+        /** The full square icon, background included, as a vector drawable. */
         String vectorDrawable() {
             StringBuilder out = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n").append(GENERATED);
             out.append("<vector xmlns:android=\"http://schemas.android.com/apk/res/android\"\n")

@@ -12,6 +12,13 @@ heading when you cut a release.
 
 ## [Unreleased]
 
+## [1.27.4] — 2026-12-30
+
+### Fixed
+
+- The app icon no longer has a thin square outline around the scale on iOS, macOS, Windows and Linux.
+  Android never showed it.
+
 ## [1.27.3] — 2026-12-29
 
 ### Fixed
