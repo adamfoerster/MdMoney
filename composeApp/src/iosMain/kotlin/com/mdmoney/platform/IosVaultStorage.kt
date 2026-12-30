@@ -91,17 +91,18 @@ class IosVaultStorage(
 
     override suspend fun delete(account: String, fileName: String) {
         val url = accountUrl(account)?.URLByAppendingPathComponent(fileName) ?: return
-        fileManager.removeItemAtURL(url, error = null)
+        remove(url)
     }
 
     override suspend fun deleteRootFile(fileName: String) {
         val url = requireRoot().URLByAppendingPathComponent(fileName) ?: return
-        fileManager.removeItemAtURL(url, error = null)
+        remove(url)
     }
 
     override suspend fun readRootFile(fileName: String): String? {
         val url = requireRoot().URLByAppendingPathComponent(fileName) ?: return null
-        return NSString_stringWithContentsOfURL(url)
+        if (url.path?.let(fileManager::fileExistsAtPath) != true) return null
+        return NSString_stringWithContentsOfURL(url) ?: error("Cannot read $fileName")
     }
 
     override suspend fun writeRootFile(fileName: String, content: String) {
@@ -158,12 +159,19 @@ class IosVaultStorage(
         }
     }
 
+    private fun remove(url: NSURL) {
+        if (!fileManager.removeItemAtURL(url, error = null)) {
+            check(url.path?.let(fileManager::fileExistsAtPath) != true) { "Cannot delete ${url.lastPathComponent}" }
+        }
+    }
+
     // NSString bridging helpers kept in one place.
     private fun NSString_stringWithContentsOfURL(url: NSURL): String? =
         platform.Foundation.NSString.stringWithContentsOfURL(url, NSUTF8StringEncoding, null)
 
     private fun NSString_writeToURL(content: String, url: NSURL) {
-        (content as platform.Foundation.NSString).writeToURL(url, true, NSUTF8StringEncoding, null)
+        val written = (content as platform.Foundation.NSString).writeToURL(url, true, NSUTF8StringEncoding, null)
+        check(written) { "Cannot write ${url.lastPathComponent}" }
     }
 
     private companion object {

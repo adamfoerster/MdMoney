@@ -76,18 +76,18 @@ class AndroidVaultStorage(
     }
 
     override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
-        accountDir(account)?.findFile(fileName)?.delete()
-        Unit
+        val file = accountDir(account)?.findFile(fileName) ?: return@withContext
+        check(file.delete()) { "Cannot delete $fileName" }
     }
 
     override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
-        root()?.findFile(fileName)?.delete()
-        Unit
+        val file = root()?.findFile(fileName) ?: return@withContext
+        check(file.delete()) { "Cannot delete $fileName" }
     }
 
     override suspend fun readRootFile(fileName: String): String? = withContext(Dispatchers.IO) {
         val file = root()?.findFile(fileName)?.takeIf { it.isFile } ?: return@withContext null
-        context.contentResolver.openInputStream(file.uri)?.use { it.readBytes().decodeToString() }
+        context.contentResolver.openInputStream(file.uri)!!.use { it.readBytes().decodeToString() }
     }
 
     override suspend fun writeRootFile(fileName: String, content: String) = withContext(Dispatchers.IO) {

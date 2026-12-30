@@ -14,7 +14,7 @@ object OfxParser {
 
     /** Whether [bytes] look like an OFX file, whatever its name: the header or the root tag is up front. */
     fun looksLikeOfx(bytes: ByteArray): Boolean {
-        val head = String(CharArray(minOf(bytes.size, 4096)) { (bytes[it].toInt() and 0xFF).toChar() }).uppercase()
+        val head = CharArray(minOf(bytes.size, 4096)) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString().uppercase()
         return "OFXHEADER" in head || "<OFX>" in head
     }
 
@@ -44,7 +44,7 @@ object OfxParser {
                 // A closing aggregate ends the open transaction (SGML files have no </STMTTRN> at all).
                 closing && tag in ENDS -> finish()
                 closing -> {}
-                current != null -> if (value.isNotEmpty()) current!!.putIfAbsent(tag, value)
+                current != null -> if (value.isNotEmpty() && tag !in current!!) current!![tag] = value
                 tag == "CURDEF" && value.isNotEmpty() -> currency = currency ?: value.uppercase()
                 tag == "DTSTART" -> start = start ?: parseDate(value)
                 tag == "DTEND" -> end = end ?: parseDate(value)
@@ -69,7 +69,7 @@ object OfxParser {
         return try {
             bytes.decodeToString(start, bytes.size, throwOnInvalidSequence = true)
         } catch (e: CharacterCodingException) {
-            String(CharArray(bytes.size - start) { cp1252(bytes[start + it].toInt() and 0xFF) })
+            CharArray(bytes.size - start) { cp1252(bytes[start + it].toInt() and 0xFF) }.concatToString()
         }
     }
 

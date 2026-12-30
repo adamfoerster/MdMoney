@@ -186,6 +186,7 @@ interface Strings {
     val editGroup: String
     val tapEntryHint: String
     val cannotMoveNotice: String
+    val saveFailedNotice: String
     val cannotRenameNotice: String
     val useAsValueHint: String
     val addToValueHint: String

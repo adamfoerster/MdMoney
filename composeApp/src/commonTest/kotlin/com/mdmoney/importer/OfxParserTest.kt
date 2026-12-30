@@ -110,6 +110,14 @@ class OfxParserTest {
     }
 
     @Test
+    fun the_first_value_of_a_repeated_tag_wins() {
+        val text = "<OFX><STMTTRN><DTPOSTED>20260301<TRNAMT>-1.00<NAME>FIRST<NAME>SECOND<TRNAMT>-9.00</STMTTRN></OFX>"
+        val t = OfxParser.parse(text).transactions.single()
+        assertEquals("FIRST", t.description)
+        assertEquals(1.0, t.amount)
+    }
+
+    @Test
     fun skips_zero_amounts_and_impossible_dates() {
         val text = """
             <OFX><STMTTRN><DTPOSTED>20260301<TRNAMT>0.00<NAME>ZERO</STMTTRN>

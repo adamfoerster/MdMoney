@@ -63,13 +63,11 @@ class JvmVaultStorage(
     }
 
     override suspend fun delete(account: String, fileName: String) = withContext(Dispatchers.IO) {
-        File(File(requireRoot(), account), fileName).delete()
-        Unit
+        delete(File(File(requireRoot(), account), fileName))
     }
 
     override suspend fun deleteRootFile(fileName: String) = withContext(Dispatchers.IO) {
-        File(requireRoot(), fileName).delete()
-        Unit
+        delete(File(requireRoot(), fileName))
     }
 
     override suspend fun readRootFile(fileName: String): String? = withContext(Dispatchers.IO) {
@@ -78,6 +76,10 @@ class JvmVaultStorage(
 
     override suspend fun writeRootFile(fileName: String, content: String) = withContext(Dispatchers.IO) {
         File(requireRoot(), fileName).writeText(content)
+    }
+
+    private fun delete(file: File) {
+        check(file.delete() || !file.exists()) { "Cannot delete ${file.name}" }
     }
 
     private fun requireRoot(): File = root ?: error("No vault selected")

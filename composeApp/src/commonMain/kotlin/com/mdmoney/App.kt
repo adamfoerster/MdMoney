@@ -121,6 +121,7 @@ fun App(
                                         Notice.CANNOT_MOVE -> s.cannotMoveNotice
                                         Notice.CANNOT_RENAME -> s.cannotRenameNotice
                                         Notice.CANNOT_GROUP -> s.cannotGroupNotice
+                                        Notice.SAVE_FAILED -> s.saveFailedNotice
                                     },
                                 )
                             },

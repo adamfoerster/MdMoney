@@ -12,6 +12,20 @@ heading when you cut a release.
 
 ## [Unreleased]
 
+## [1.27.3] — 2026-12-29
+
+### Fixed
+
+- The iOS app builds again.
+
+## [1.27.2] — 2026-12-29
+
+### Fixed
+
+- A note that exists but cannot be read is no longer treated as missing and written over.
+- A change that cannot be written or deleted now shows a message instead of looking saved.
+- Moving a purchase between groups or out of one no longer loses it when a write fails halfway.
+
 ## [1.27.1] — 2026-12-23
 
 ### Fixed

@@ -14,6 +14,7 @@ import com.mdmoney.importer.ImportDedup
 import com.mdmoney.importer.ImportEntry
 import com.mdmoney.importer.ImportResult
 import com.mdmoney.importer.TransferEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.round
@@ -145,7 +146,7 @@ class VaultRepository(
         transfer: String? = null,
     ): Ledger {
         val id = Ledger.idFor(year, month, title)
-        val existingContent = runCatching { storage.read(account, "$id.md") }.getOrNull()
+        val existingContent = readExisting(account, "$id.md")
         val existing = existingContent?.let { LedgerMapper.read(id, account, it, year) }
         val ledger = (
             existing ?: Ledger(
@@ -186,7 +187,7 @@ class VaultRepository(
             var plainNotes = 0
             val ledgerLines = mutableListOf<ImportEntry>()
             for ((noteId, group) in fresh.filter { it.noteId != null }.groupBy { it.noteId }) {
-                val content = runCatching { storage.read(account, "$noteId.md") }.getOrNull()
+                val content = readExisting(account, "$noteId.md")
                 if (content == null || LedgerMapper.isLedger(content)) {
                     ledgerLines += group // the note is gone or not a plain one: fall back to a ledger
                     continue
@@ -210,7 +211,7 @@ class VaultRepository(
             val groups = ledgerLines.groupBy { Ledger.idFor(it.year, it.month, it.title) }
             for ((id, group) in groups) {
                 val first = group.first()
-                val existingContent = runCatching { storage.read(account, "$id.md") }.getOrNull()
+                val existingContent = readExisting(account, "$id.md")
                 val existing = existingContent?.let { LedgerMapper.read(id, account, it, first.year) }
                 val ledger = (
                     existing ?: Ledger(
@@ -266,8 +267,8 @@ class VaultRepository(
     /** Every ledger of [months] in [account]. */
     private suspend fun ledgersIn(account: String, months: Set<Pair<Int, Month>>): List<Ledger> {
         if (months.isEmpty()) return emptyList()
-        return runCatching { storage.listNotes(account) }.getOrDefault(emptyList()).mapNotNull { file ->
-            val content = runCatching { storage.read(account, file) }.getOrNull() ?: return@mapNotNull null
+        return storage.listNotes(account).mapNotNull { file ->
+            val content = storage.read(account, file)
             LedgerMapper.read(file.removeSuffix(".md"), account, content, months.first().first)
                 ?.takeIf { (it.year to it.month) in months }
         }
@@ -297,7 +298,7 @@ class VaultRepository(
                 var candidate = base
                 var n = 2
                 while (true) {
-                    val content = runCatching { storage.read(account, "$candidate.md") }.getOrNull()
+                    val content = readExisting(account, "$candidate.md")
                     if (content == null) {
                         // The lines being filed supply their own months' amounts (see withAddedLines), so
                         // those months start empty rather than at the bill's amount, or they'd count twice.
@@ -340,13 +341,14 @@ class VaultRepository(
         val id = Ledger.idFor(from.year, from.month, toTitle)
         if (id == from.id || toTitle.isBlank()) return@withLock null
         val source = from.copy(entries = from.entries.minusFirst(entry))
-        val existingContent = runCatching { storage.read(from.account, "$id.md") }.getOrNull()
+        val existingContent = readExisting(from.account, "$id.md")
         val existing = existingContent?.let { LedgerMapper.read(id, from.account, it, from.year) }
         val target = (
             existing ?: from.copy(id = id, title = Ledger.sanitizeTitle(toTitle), entries = emptyList())
             ).let { it.copy(entries = it.entries + entry) }
-        writeLedger(source)
+        // The destination first: a failure between the writes leaves the purchase twice, not nowhere.
         writeLedger(target, existingContent)
+        writeLedger(source)
         source to target
     }
 
@@ -388,8 +390,8 @@ class VaultRepository(
      */
     suspend fun ungroupEntry(from: Ledger, entry: LedgerEntry): Pair<Ledger, Expense> = fileLock.withLock {
         val source = from.copy(entries = from.entries.minusFirst(entry))
-        writeLedger(source)
         val note = writeStandalone(from.account, from.year, from.month, from.income, entry.note.ifBlank { from.title }, from.category, entry)
+        writeLedger(source)
         source to note
     }
 
@@ -411,7 +413,7 @@ class VaultRepository(
             listOf(LedgerEntry(LedgerEntry.dateOf(expense.year, month.number, 1), expense.title, amount))
         }
         val id = Ledger.idFor(expense.year, month, toTitle)
-        val existingContent = runCatching { storage.read(expense.account, "$id.md") }.getOrNull()
+        val existingContent = readExisting(expense.account, "$id.md")
         val existing = existingContent?.let { LedgerMapper.read(id, expense.account, it, expense.year) }
         val target = (
             existing ?: Ledger(
@@ -432,7 +434,7 @@ class VaultRepository(
     }
 
     private suspend fun writeLedger(ledger: Ledger, existingContent: String? = null): Ledger {
-        val current = existingContent ?: runCatching { storage.read(ledger.account, "${ledger.id}.md") }.getOrNull()
+        val current = existingContent ?: readExisting(ledger.account, "${ledger.id}.md")
         storage.write(ledger.account, "${ledger.id}.md", LedgerMapper.write(current, ledger, links))
         cache.upsertAll(listOf(ledger.toExpense()))
         return ledger
@@ -448,7 +450,7 @@ class VaultRepository(
         category: String?,
         entry: LedgerEntry,
     ): Expense {
-        val taken = runCatching { storage.listNotes(account) }.getOrDefault(emptyList()).map { it.removeSuffix(".md") }.toSet()
+        val taken = storage.listNotes(account).map { it.removeSuffix(".md") }.toSet()
         val base = sanitize(title).ifBlank { "Despesa" }
         var id = base
         var n = 2
@@ -501,9 +503,8 @@ class VaultRepository(
      */
     private suspend fun entriesIn(account: String, months: Set<Pair<Int, Month>>): List<LedgerEntry> {
         if (months.isEmpty()) return emptyList()
-        val files = runCatching { storage.listNotes(account) }.getOrDefault(emptyList())
-        return files.flatMap { file ->
-            val content = runCatching { storage.read(account, file) }.getOrNull() ?: return@flatMap emptyList()
+        return storage.listNotes(account).flatMap { file ->
+            val content = storage.read(account, file)
             val ledger = LedgerMapper.read(file.removeSuffix(".md"), account, content, months.first().first)
             when {
                 ledger != null -> if ((ledger.year to ledger.month) in months) ledger.entries else emptyList()
@@ -514,7 +515,7 @@ class VaultRepository(
 
     /** Rewrites a ledger's rows (used when removing an entry); the total follows automatically. */
     suspend fun saveLedger(ledger: Ledger): Ledger = fileLock.withLock {
-        val existingContent = runCatching { storage.read(ledger.account, "${ledger.id}.md") }.getOrNull()
+        val existingContent = readExisting(ledger.account, "${ledger.id}.md")
         storage.write(ledger.account, "${ledger.id}.md", LedgerMapper.write(existingContent, ledger, links))
         cache.upsertAll(listOf(ledger.toExpense()))
         ledger
@@ -530,16 +531,22 @@ class VaultRepository(
         val id = Ledger.idFor(ledger.year, ledger.month, title)
         if (title.isBlank()) return@withLock null
         if (id == ledger.id) return@withLock ledger
-        val taken = runCatching { storage.listNotes(ledger.account) }.getOrDefault(emptyList()).map { it.removeSuffix(".md") }
+        val taken = storage.listNotes(ledger.account).map { it.removeSuffix(".md") }
         // Only the case differs: on a case-insensitive disk that is the same file, so it can't be "taken".
         val sameFile = id.equals(ledger.id, ignoreCase = true)
         if (!sameFile && taken.any { it.equals(id, ignoreCase = true) }) return@withLock null
 
-        val content = runCatching { storage.read(ledger.account, "${ledger.id}.md") }.getOrNull()
+        val content = readExisting(ledger.account, "${ledger.id}.md")
         val renamed = ledger.copy(id = id, title = title)
         val text = LedgerMapper.write(content, renamed, links)
         if (sameFile) storage.delete(ledger.account, "${ledger.id}.md")
-        storage.write(ledger.account, "$id.md", text)
+        try {
+            storage.write(ledger.account, "$id.md", text)
+        } catch (e: Exception) {
+            // The old name is already gone when only the case changed: put the note back.
+            if (sameFile && content != null) storage.write(ledger.account, "${ledger.id}.md", content)
+            throw e
+        }
         if (!sameFile) storage.delete(ledger.account, "${ledger.id}.md")
         cache.upsertAll(listOf(renamed.toExpense()))
         cache.deleteMissing(ledger.account, cache.ids(ledger.account).toSet() - ledger.id)
@@ -588,7 +595,7 @@ class VaultRepository(
         resolved.category?.let { ensureCategories(listOf(it)) }
         fileLock.withLock {
             val originalContent = original?.takeIf { it.id.isNotBlank() }
-                ?.let { runCatching { storage.read(it.account, "${it.id}.md") }.getOrNull() }
+                ?.let { readExisting(it.account, "${it.id}.md") }
             val content = ExpenseMapper.write(originalContent, original, resolved, links)
             storage.write(resolved.account, "${resolved.id}.md", content)
         }
@@ -606,34 +613,38 @@ class VaultRepository(
     suspend fun accountMeta(account: String): AccountMeta =
         AccountMeta.read(account, runCatching { storage.readRootFile("$account.md") }.getOrNull())
 
+    /** [accountMeta] for rewriting: a root note that cannot be read throws instead of passing for empty. */
+    private suspend fun storedMeta(account: String): AccountMeta =
+        AccountMeta.read(account, storage.readRootFile("$account.md"))
+
     suspend fun setInitialBalance(account: String, year: Int, value: Double?): AccountMeta {
-        val updated = accountMeta(account).withInitialBalance(year, value)
+        val updated = storedMeta(account).withInitialBalance(year, value)
         storage.writeRootFile("$account.md", updated.serialize())
         return updated
     }
 
     /** Notes [record] in the account's root note, so the statement shows as already imported. */
     suspend fun recordImport(account: String, record: ImportRecord): AccountMeta {
-        val updated = accountMeta(account).withImport(record)
+        val updated = storedMeta(account).withImport(record)
         storage.writeRootFile("$account.md", updated.serialize())
         return updated
     }
 
     suspend fun setAccountTitle(account: String, title: String): AccountMeta {
-        val updated = accountMeta(account).withTitle(title)
+        val updated = storedMeta(account).withTitle(title)
         storage.writeRootFile("$account.md", updated.serialize())
         return updated
     }
 
     suspend fun setCurrency(account: String, currency: Currency): AccountMeta {
-        val updated = accountMeta(account).withCurrency(currency)
+        val updated = storedMeta(account).withCurrency(currency)
         storage.writeRootFile("$account.md", updated.serialize())
         return updated
     }
 
     /** Edits the account's display title and currency together, in one read-modify-write. */
     suspend fun updateAccount(account: String, title: String, currency: Currency): AccountMeta {
-        val updated = accountMeta(account).withTitle(title).withCurrency(currency)
+        val updated = storedMeta(account).withTitle(title).withCurrency(currency)
         storage.writeRootFile("$account.md", updated.serialize())
         return updated
     }
@@ -660,7 +671,7 @@ class VaultRepository(
      * this must not stamp a derived title over one they wrote.
      */
     suspend fun ensureCategories(slugs: Collection<String>): List<Category> {
-        val existing = runCatching { storage.listNotes(CategoryMeta.FOLDER) }.getOrDefault(emptyList())
+        val existing = storage.listNotes(CategoryMeta.FOLDER)
             .map { it.removeSuffix(".md") }
             .toSet()
         val created = mutableListOf<Category>()
@@ -686,6 +697,17 @@ class VaultRepository(
         val title = runCatching { accountMeta(account).title }.getOrNull() ?: account
         return VaultLinks.of(catalog, mapOf(account to title)).also { links = it }
     }
+
+    /** The note's text, or null when there is none. One that is there but cannot be read throws. */
+    private suspend fun readExisting(account: String, fileName: String): String? =
+        try {
+            storage.read(account, fileName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (storage.listNotes(account).any { it.equals(fileName, ignoreCase = true) }) throw e
+            null
+        }
 
     private suspend fun uniqueId(expense: Expense): String {
         val base = sanitize(expense.title).ifBlank { "Despesa" }

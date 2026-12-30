@@ -24,6 +24,7 @@ import com.mdmoney.platform.currentYear
 import com.mdmoney.platform.ioDispatcher
 import com.mdmoney.platform.systemLanguage
 import com.mdmoney.ui.i18n.Language
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -144,7 +145,7 @@ data class UiState(
     val vaultNotice: VaultNotice? = null,
 )
 
-enum class Notice { CANNOT_GROUP, CANNOT_MOVE, CANNOT_RENAME }
+enum class Notice { CANNOT_GROUP, CANNOT_MOVE, CANNOT_RENAME, SAVE_FAILED }
 
 /**
  * Single app-wide state holder. Plain class exposing a [StateFlow] and intent methods (no AndroidX
@@ -377,10 +378,12 @@ class AppModel(
 
     fun createAccount(name: String, currency: Currency = Currency.NONE, initialBalance: Double? = null) = scope.launch {
         if (name.isBlank()) return@launch
-        runCatching { repo.createAccount(name) }
-        // Persist the chosen currency before opening, so the first paint already shows its symbol.
-        if (currency.hasSymbol) runCatching { repo.setCurrency(name.trim(), currency) }
-        initialBalance?.let { runCatching { repo.setInitialBalance(name.trim(), thisYear, it) } }
+        saving {
+            repo.createAccount(name)
+            // Persist the chosen currency before opening, so the first paint already shows its symbol.
+            if (currency.hasSymbol) repo.setCurrency(name.trim(), currency)
+            initialBalance?.let { repo.setInitialBalance(name.trim(), thisYear, it) }
+        }
         refreshAccounts().join()
         openAccount(name.trim())
     }
@@ -518,7 +521,7 @@ class AppModel(
     fun setInitialBalance(value: Double?) = scope.launch {
         val account = _state.value.selectedAccount ?: return@launch
         val year = _state.value.year
-        meta = runCatching { repo.setInitialBalance(account, year, value) }.getOrNull() ?: meta
+        meta = saving { repo.setInitialBalance(account, year, value) }.getOrNull() ?: meta
         recomputeBalance(account)
     }
 
@@ -529,9 +532,9 @@ class AppModel(
     fun editAccount(title: String, currency: Currency) = scope.launch {
         val account = _state.value.selectedAccount ?: return@launch
         val cleanTitle = title.trim().ifBlank { meta?.title ?: account }
-        meta = runCatching { repo.updateAccount(account, cleanTitle, currency) }.getOrNull() ?: meta
+        meta = saving { repo.updateAccount(account, cleanTitle, currency) }.getOrNull() ?: meta
         _state.update {
-            it.copy(currency = meta?.currency ?: currency, accountTitle = meta?.title ?: cleanTitle)
+            it.copy(currency = meta?.currency ?: it.currency, accountTitle = meta?.title ?: it.accountTitle)
         }
     }
 
@@ -581,7 +584,7 @@ class AppModel(
         val year = _state.value.year
         _state.update { it.copy(oneOff = null) }
         if (amount == null) return@launch
-        runCatching { repo.addTransfer(account, to, year, month, outTitle, inTitle, date, note.trim(), amount) }
+        saving { repo.addTransfer(account, to, year, month, outTitle, inTitle, date, note.trim(), amount) }
         refreshFromCache(account)
         refreshSummary(to)
     }
@@ -604,7 +607,7 @@ class AppModel(
         val year = _state.value.year
         _state.update { it.copy(oneOff = null) }
         if (group.isBlank() || amount == null) return@launch
-        val saved = runCatching {
+        val saved = saving {
             repo.addOneOff(account, year, month, group, category?.ifBlank { null }, LedgerEntry(date, note.trim(), amount))
         }.getOrNull()
         refreshFromCache(account)
@@ -625,8 +628,7 @@ class AppModel(
     fun removeLedgerEntry(entry: LedgerEntry) = scope.launch {
         val current = _state.value.ledger ?: return@launch
         val updated = current.copy(entries = current.entries - entry)
-        runCatching { repo.saveLedger(updated) }
-        _state.update { it.copy(ledger = updated) }
+        if (saving { repo.saveLedger(updated) }.isSuccess) _state.update { it.copy(ledger = updated) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
 
@@ -642,15 +644,14 @@ class AppModel(
         val updated = current.copy(
             entries = current.entries.toMutableList().apply { this[index] = edited },
         )
-        runCatching { repo.saveLedger(updated) }
-        _state.update { it.copy(ledger = updated) }
+        if (saving { repo.saveLedger(updated) }.isSuccess) _state.update { it.copy(ledger = updated) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
 
     /** Moves a purchase of the open group into the group titled [toTitle] (made when new). */
     fun moveLedgerEntry(entry: LedgerEntry, toTitle: String) = scope.launch {
         val current = _state.value.ledger ?: return@launch
-        val moved = runCatching { repo.moveEntry(current, entry, toTitle) }.getOrNull() ?: return@launch
+        val moved = saving { repo.moveEntry(current, entry, toTitle) }.getOrNull() ?: return@launch
         _state.update { it.copy(ledger = moved.first) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
@@ -661,7 +662,7 @@ class AppModel(
      */
     fun moveLedgerEntryToRecurring(entry: LedgerEntry, target: Expense, mode: MergeMode) = scope.launch {
         val current = _state.value.ledger ?: return@launch
-        val moved = runCatching { repo.moveEntryToRecurring(current, entry, target, mode) }.getOrNull()
+        val moved = saving { repo.moveEntryToRecurring(current, entry, target, mode) }.getOrElse { return@launch }
         _state.update { it.copy(ledger = moved?.first ?: it.ledger, notice = if (moved == null) Notice.CANNOT_MOVE else it.notice) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
@@ -670,7 +671,7 @@ class AppModel(
     fun renameLedger(title: String) = scope.launch {
         val current = _state.value.ledger ?: return@launch
         if (title.isBlank()) return@launch
-        val renamed = runCatching { repo.renameLedger(current, title) }.getOrNull()
+        val renamed = saving { repo.renameLedger(current, title) }.getOrElse { return@launch }
         _state.update { it.copy(ledger = renamed ?: it.ledger, notice = if (renamed == null) Notice.CANNOT_RENAME else it.notice) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
@@ -678,7 +679,7 @@ class AppModel(
     /** Files the open group under [category] (null for none). */
     fun setLedgerCategory(category: String?) = scope.launch {
         val current = _state.value.ledger ?: return@launch
-        val updated = runCatching { repo.setLedgerCategory(current, category) }.getOrNull() ?: return@launch
+        val updated = saving { repo.setLedgerCategory(current, category) }.getOrNull() ?: return@launch
         _state.update { it.copy(ledger = updated) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
@@ -686,14 +687,14 @@ class AppModel(
     /** Takes a purchase out of the open group, as a note of its own. */
     fun ungroupLedgerEntry(entry: LedgerEntry) = scope.launch {
         val current = _state.value.ledger ?: return@launch
-        val result = runCatching { repo.ungroupEntry(current, entry) }.getOrNull() ?: return@launch
+        val result = saving { repo.ungroupEntry(current, entry) }.getOrNull() ?: return@launch
         _state.update { it.copy(ledger = result.first) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
 
     /** Folds a plain one-off into the group titled [toTitle] of its month; says so when it can't. */
     fun groupExpense(expense: Expense, toTitle: String) = scope.launch {
-        val moved = runCatching { repo.groupExpense(expense, toTitle) }.getOrNull()
+        val moved = saving { repo.groupExpense(expense, toTitle) }.getOrElse { return@launch }
         _state.update { it.copy(editor = null, notice = if (moved == null) Notice.CANNOT_GROUP else null) }
         _state.value.selectedAccount?.let { refreshFromCache(it) }
     }
@@ -756,8 +757,25 @@ class AppModel(
         persistAsync(original, resolved)
     }
 
+    /** Runs a change to the vault, telling the user when it did not reach the files. */
+    private suspend fun <T> saving(block: suspend () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(notice = Notice.SAVE_FAILED) }
+            Result.failure(e)
+        }
+
     private fun persistAsync(original: Expense?, resolved: Expense) {
-        scope.launch(ioDispatcher) { runCatching { repo.persist(original, resolved) } }
+        scope.launch(ioDispatcher) {
+            if (saving { repo.persist(original, resolved) }.isSuccess) return@launch
+            // The cache already shows the edit: put back what the files really hold.
+            runCatching { repo.syncAccount(resolved.account, thisYear) }
+            if (_state.value.selectedAccount == resolved.account) refreshFromCache(resolved.account)
+            refreshSummary(resolved.account)
+        }
     }
 
     // --- Settings ---
